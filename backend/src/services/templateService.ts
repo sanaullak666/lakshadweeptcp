@@ -68,7 +68,14 @@ export function assembleWrappedLetterHtml(options: WrappedLetterOptions): string
   const remarksBlock = options.allowCustomRemarks ? `\n  {{CUSTOM_REMARKS_BLOCK}}\n` : '';
 
   return `
-<div class="legal-doc" style="font-family: 'Times New Roman', Times, serif; font-size: 12pt; line-height: 1.35; color: #000;">
+<div class="legal-doc" style="font-family: 'Times New Roman', Times, serif; font-size: 12pt; line-height: 1.45; color: #000;">
+  <style>
+    .letter-body-content p, .letter-body-content div { margin: 0 0 8pt 0; }
+    .letter-body-content ul, .letter-body-content ol { margin: 0 0 10pt 0; padding-left: 22pt; }
+    .letter-body-content li { margin-bottom: 4pt; }
+    .letter-body-content table { width: 100%; border-collapse: collapse; margin: 10pt 0; font-size: 10.5pt; }
+    .letter-body-content th, .letter-body-content td { border: 1px solid #000; padding: 5pt 6pt; text-align: left; vertical-align: top; }
+  </style>
   <div style="text-align: center; margin-bottom: 18pt;">
     <p style="font-weight: bold; font-size: 14pt; margin: 0 0 4pt 0; text-transform: uppercase;">OBJECTIONS AND SUGGESTIONS</p>
     <p style="font-weight: bold; font-size: 12pt; margin: 0;">${escapeHtml(options.title)}</p>

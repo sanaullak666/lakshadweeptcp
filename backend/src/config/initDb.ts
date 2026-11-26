@@ -484,8 +484,10 @@ export async function initializeDatabase() {
 
     // Seed default Campaign #1 (Lakshadweep TCP Rules 2026) if not exists
     let tcpCampaignId: number;
+    let isInitialTcpSeed = false;
     const [existingTcp]: any = await connection.query('SELECT id FROM campaigns WHERE slug = ?', ['lakshadweep-tcp-2026']);
     if (!existingTcp || existingTcp.length === 0) {
+      isInitialTcpSeed = true;
       const [regValRows]: any = await connection.query("SELECT setting_value FROM app_settings WHERE setting_key = 'registration_open'");
       const initialStatus = regValRows && regValRows[0]?.setting_value === 'false' ? 'closed' : 'open';
 
@@ -517,58 +519,51 @@ export async function initializeDatabase() {
       tcpCampaignId = existingTcp[0].id;
     }
 
-    // Seed default Campaign Letters (1, 2, 3) & link templates for Campaign #1
-    const defaultLettersMeta = [
-      { def: OBJECTION_1_TEMPLATE, badge: 'Board Rules', sortOrder: 1 },
-      { def: OBJECTION_2_TEMPLATE, badge: 'Qualifications Rules', sortOrder: 2 },
-      { def: OBJECTION_3_TEMPLATE, badge: 'Authority Rules', sortOrder: 3 }
-    ];
+    // Seed default Campaign Letters (1, 2, 3) only on initial Campaign #1 creation
+    // so admin-deleted letters are never re-created on server restart
+    if (isInitialTcpSeed) {
+      const defaultLettersMeta = [
+        { def: OBJECTION_1_TEMPLATE, badge: 'Board Rules', sortOrder: 1 },
+        { def: OBJECTION_2_TEMPLATE, badge: 'Qualifications Rules', sortOrder: 2 },
+        { def: OBJECTION_3_TEMPLATE, badge: 'Authority Rules', sortOrder: 3 }
+      ];
 
-    for (const item of defaultLettersMeta) {
-      let campaignLetterId: number;
-      const [existingCL]: any = await connection.query(
-        'SELECT id FROM campaign_letters WHERE campaign_id = ? AND letter_number = ?',
-        [tcpCampaignId, item.def.letterNumber]
-      );
-      if (!existingCL || existingCL.length === 0) {
+      for (const item of defaultLettersMeta) {
         const [clRes]: any = await connection.query(`
           INSERT INTO campaign_letters (campaign_id, letter_number, title, badge_label, is_enabled, sort_order)
           VALUES (?, ?, ?, ?, TRUE, ?)
         `, [tcpCampaignId, item.def.letterNumber, item.def.title, item.badge, item.sortOrder]);
-        campaignLetterId = clRes.insertId;
-      } else {
-        campaignLetterId = existingCL[0].id;
-      }
+        const campaignLetterId = clRes.insertId;
 
-      // Attach any legacy unlinked templates with matching letter_number to Campaign #1
-      await connection.query(
-        `UPDATE letter_templates SET campaign_id = ?, campaign_letter_id = ? WHERE letter_number = ? AND (campaign_id IS NULL OR campaign_letter_id IS NULL)`,
-        [tcpCampaignId, campaignLetterId, item.def.letterNumber]
-      );
+        // Attach any legacy unlinked templates with matching letter_number to Campaign #1
+        await connection.query(
+          `UPDATE letter_templates SET campaign_id = ?, campaign_letter_id = ? WHERE letter_number = ? AND (campaign_id IS NULL OR campaign_letter_id IS NULL)`,
+          [tcpCampaignId, campaignLetterId, item.def.letterNumber]
+        );
 
-      // Seed active template if none exists for this campaign_letter_id
-      const [existingTmpl]: any = await connection.query(
-        'SELECT id FROM letter_templates WHERE campaign_letter_id = ? AND is_active = TRUE',
-        [campaignLetterId]
-      );
-      if (!existingTmpl || existingTmpl.length === 0) {
-        await connection.query(`
-          INSERT INTO letter_templates (
-            campaign_id, campaign_letter_id, letter_number, title, version,
-            subject, reference, copy_to, content_html, editor_mode, auto_wrapper, is_active
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'raw_html', FALSE, TRUE)
-        `, [
-          tcpCampaignId,
-          campaignLetterId,
-          item.def.letterNumber,
-          item.def.title,
-          item.def.version,
-          item.def.subject,
-          item.def.reference,
-          JSON.stringify(item.def.copyTo),
-          item.def.contentHtml
-        ]);
-        console.log(`[Database] Seeded Letter ${item.def.letterNumber} Template for Campaign #1`);
+        const [existingTmpl]: any = await connection.query(
+          'SELECT id FROM letter_templates WHERE campaign_letter_id = ? AND is_active = TRUE',
+          [campaignLetterId]
+        );
+        if (!existingTmpl || existingTmpl.length === 0) {
+          await connection.query(`
+            INSERT INTO letter_templates (
+              campaign_id, campaign_letter_id, letter_number, title, version,
+              subject, reference, copy_to, content_html, editor_mode, auto_wrapper, is_active
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'raw_html', FALSE, TRUE)
+          `, [
+            tcpCampaignId,
+            campaignLetterId,
+            item.def.letterNumber,
+            item.def.title,
+            item.def.version,
+            item.def.subject,
+            item.def.reference,
+            JSON.stringify(item.def.copyTo),
+            item.def.contentHtml
+          ]);
+          console.log(`[Database] Seeded Letter ${item.def.letterNumber} Template for Campaign #1`);
+        }
       }
     }
 

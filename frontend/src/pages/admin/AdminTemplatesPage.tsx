@@ -16,7 +16,7 @@ import {
   previewTemplate
 } from '../../services/api';
 import { CampaignItem, CampaignLetterItem, LetterTemplateItem } from '../../types';
-import { RichTextEditor } from '../../components/RichTextEditor';
+import { LetterSheetEditor, LetterSheetValue } from '../../components/LetterSheetEditor';
 
 export const AdminTemplatesPage: React.FC = () => {
   const [campaigns, setCampaigns] = useState<CampaignItem[]>([]);
@@ -25,27 +25,39 @@ export const AdminTemplatesPage: React.FC = () => {
 
   const [templates, setTemplates] = useState<LetterTemplateItem[]>([]);
   const [activeTemplateDetails, setActiveTemplateDetails] = useState<LetterTemplateItem | null>(null);
+  const [formattedLetterHtml, setFormattedLetterHtml] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string>('');
 
-  // New Version Modal
+  // New Version Modal (Pure Letter Sheet Format)
   const [showNewVersionModal, setShowNewVersionModal] = useState<boolean>(false);
   const [newVersion, setNewVersion] = useState<string>('');
-  const [newTitle, setNewTitle] = useState<string>('');
-  const [newSubject, setNewSubject] = useState<string>('');
-  const [newReference, setNewReference] = useState<string>('');
-  const [newToBlock, setNewToBlock] = useState<string>('');
-  const [newCopyToText, setNewCopyToText] = useState<string>('');
-  const [newBodyHtml, setNewBodyHtml] = useState<string>('');
-  const [newContentHtml, setNewContentHtml] = useState<string>('');
-  const [editorMode, setEditorMode] = useState<'rich_text' | 'raw_html'>('raw_html');
-  const [autoWrapper, setAutoWrapper] = useState<boolean>(false);
+  const [letterSheet, setLetterSheet] = useState<LetterSheetValue>({
+    title: '',
+    badgeLabel: '',
+    toBlock: '',
+    subject: '',
+    reference: '',
+    bodyHtml: '',
+    copyToText: '',
+    autoWrapper: true
+  });
   const [activateImmediately, setActivateImmediately] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
 
   // Preview Modal
   const [previewHtml, setPreviewHtml] = useState<string>('');
   const [showPreviewModal, setShowPreviewModal] = useState<boolean>(false);
+
+  const inspectFormattedTemplate = async (detail: LetterTemplateItem) => {
+    setActiveTemplateDetails(detail);
+    try {
+      const rendered = await previewTemplate(detail.content_html || detail.body_html || '');
+      setFormattedLetterHtml(rendered);
+    } catch {
+      setFormattedLetterHtml(detail.content_html || detail.body_html || '');
+    }
+  };
 
   const loadCampaignsAndTemplates = async (campIdToSelect?: number | null, letterIdToSelect?: number | null) => {
     setLoading(true);
@@ -76,13 +88,15 @@ export const AdminTemplatesPage: React.FC = () => {
         const active = list.find(t => t.is_active === 1 || t.is_active === true) || list[0];
         if (active) {
           const fullDetail = await getTemplateById(active.id);
-          setActiveTemplateDetails(fullDetail);
+          await inspectFormattedTemplate(fullDetail);
         } else {
           setActiveTemplateDetails(null);
+          setFormattedLetterHtml('');
         }
       } else {
         setTemplates([]);
         setActiveTemplateDetails(null);
+        setFormattedLetterHtml('');
       }
     } catch (err: any) {
       setError(err.message || 'Failed to fetch templates');
@@ -123,7 +137,6 @@ export const AdminTemplatesPage: React.FC = () => {
     if (!activeTemplateDetails || !selectedLetter) return;
     const currentVerParts = activeTemplateDetails.version.split('.');
     const nextVer = `${currentVerParts[0]}.${parseInt(currentVerParts[1] || '0', 10) + 1}`;
-    const mode = activeTemplateDetails.editor_mode === 'rich_text' ? 'rich_text' : 'raw_html';
     const wrapper = Boolean(activeTemplateDetails.auto_wrapper);
     let copyArr: string[] = [];
     try {
@@ -133,25 +146,27 @@ export const AdminTemplatesPage: React.FC = () => {
     }
 
     setNewVersion(nextVer);
-    setNewTitle(activeTemplateDetails.title);
-    setNewSubject(activeTemplateDetails.subject || '');
-    setNewReference(activeTemplateDetails.reference || '');
-    setNewToBlock(activeTemplateDetails.to_block || '');
-    setNewCopyToText(Array.isArray(copyArr) ? copyArr.join('\n') : '');
-    setNewBodyHtml(activeTemplateDetails.body_html || activeTemplateDetails.content_html || '');
-    setNewContentHtml(activeTemplateDetails.content_html || '');
-    setEditorMode(mode);
-    setAutoWrapper(wrapper);
-    setActivateImmediately(false);
+    setLetterSheet({
+      title: activeTemplateDetails.title,
+      badgeLabel: selectedLetter.badgeLabel || '',
+      toBlock: activeTemplateDetails.to_block || currentCampaign?.targetAuthorityName || '',
+      subject: activeTemplateDetails.subject || '',
+      reference: activeTemplateDetails.reference || '',
+      bodyHtml: wrapper
+        ? (activeTemplateDetails.body_html || '')
+        : (activeTemplateDetails.content_html || activeTemplateDetails.body_html || ''),
+      copyToText: Array.isArray(copyArr) ? copyArr.join('\n') : '',
+      autoWrapper: wrapper
+    });
+    setActivateImmediately(true);
     setShowNewVersionModal(true);
   };
 
   const handleSaveNewVersion = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedLetter || !selectedCampaignId) return;
-    const isRaw = editorMode === 'raw_html';
-    if (!newVersion || !newTitle || (isRaw ? !newContentHtml : !newBodyHtml)) {
-      alert('Version, title, and content are required');
+    if (!newVersion || !letterSheet.title.trim() || !letterSheet.bodyHtml.trim()) {
+      alert('Version, title, and letter content are required');
       return;
     }
 
@@ -161,30 +176,30 @@ export const AdminTemplatesPage: React.FC = () => {
         campaignId: selectedCampaignId,
         campaignLetterId: selectedLetter.id,
         letterNumber: selectedLetter.letterNumber,
-        title: newTitle,
+        title: letterSheet.title.trim(),
         version: newVersion,
-        subject: newSubject,
-        reference: newReference,
-        toBlock: newToBlock,
-        copyTo: newCopyToText,
-        bodyHtml: newBodyHtml,
-        contentHtml: isRaw ? newContentHtml : newBodyHtml,
-        editorMode,
-        autoWrapper: isRaw ? false : autoWrapper,
+        subject: letterSheet.subject,
+        reference: letterSheet.reference,
+        toBlock: letterSheet.toBlock,
+        copyTo: letterSheet.copyToText,
+        bodyHtml: letterSheet.bodyHtml,
+        contentHtml: letterSheet.bodyHtml,
+        editorMode: 'rich_text',
+        autoWrapper: letterSheet.autoWrapper,
         activateImmediately
       });
       setShowNewVersionModal(false);
       await loadCampaignsAndTemplates(selectedCampaignId, selectedLetter.id);
       alert(`Version ${newVersion} created! (Existing historical submissions remain frozen)`);
     } catch (err: any) {
-      alert(err.message || 'Failed to save new template version');
+      alert(err.message || 'Failed to save new letter version');
     } finally {
       setIsSaving(false);
     }
   };
 
   const handleActivate = async (id: number) => {
-    if (!confirm('Activate this template version for FUTURE submissions? Past submissions remain unchanged.')) {
+    if (!confirm('Activate this letter version for FUTURE submissions? Past submissions remain unchanged.')) {
       return;
     }
     try {
@@ -207,12 +222,11 @@ export const AdminTemplatesPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header + Campaign Selector */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-900">Letter Template Versioning</h1>
+          <h1 className="text-xl sm:text-2xl font-bold text-slate-900">Letter Format &amp; Versions</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Inspect or version any letter template. Existing submitted letters remain permanently immutable.
+            View or edit letter content in formal letter format. Existing submitted letters remain permanently immutable.
           </p>
         </div>
 
@@ -229,13 +243,12 @@ export const AdminTemplatesPage: React.FC = () => {
         </select>
       </div>
 
-      {/* Immutability Notice */}
       <div className="p-4 bg-blue-50 border border-blue-200 rounded-xl flex items-start gap-3">
         <ShieldCheck className="w-5 h-5 text-gov-blue shrink-0 mt-0.5" />
         <div className="text-xs text-slate-700 space-y-1">
           <p className="font-bold text-gov-blue">Strict Submission Immutability Guarantee</p>
           <p>
-            Creating or activating a new template version—or toggling a letter ON/OFF—only applies to future submissions.
+            Creating or activating a new letter version—or toggling a letter ON/OFF—only applies to future submissions.
           </p>
         </div>
       </div>
@@ -244,7 +257,7 @@ export const AdminTemplatesPage: React.FC = () => {
         <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-lg">{error}</div>
       )}
 
-      {/* Dynamic Letter Tabs for Selected Campaign */}
+      {/* Dynamic Letter Tabs */}
       <div className="flex border-b border-slate-200 overflow-x-auto">
         {currentLetters.map(l => {
           const isSelected = selectedLetter?.id === l.id;
@@ -274,11 +287,10 @@ export const AdminTemplatesPage: React.FC = () => {
         })}
       </div>
 
-      {/* Content */}
       {loading ? (
         <div className="py-16 text-center bg-white rounded-xl border border-slate-200">
           <div className="inline-block animate-spin w-8 h-8 border-4 border-gov-blue border-t-transparent rounded-full mb-3" />
-          <p className="text-xs text-slate-500">Loading template details...</p>
+          <p className="text-xs text-slate-500">Loading letter details...</p>
         </div>
       ) : !selectedLetter ? (
         <div className="py-16 text-center bg-white rounded-xl border border-slate-200 text-xs text-slate-500">
@@ -295,7 +307,7 @@ export const AdminTemplatesPage: React.FC = () => {
                 className="px-3 py-1 bg-gov-blue hover:bg-gov-navy text-white text-xs font-semibold rounded-lg flex items-center gap-1"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>New Version</span>
+                <span>Edit / New Version</span>
               </button>
             </div>
 
@@ -331,11 +343,11 @@ export const AdminTemplatesPage: React.FC = () => {
                       <button
                         onClick={async () => {
                           const detail = await getTemplateById(tmpl.id);
-                          setActiveTemplateDetails(detail);
+                          await inspectFormattedTemplate(detail);
                         }}
                         className="text-slate-600 hover:text-gov-blue font-medium text-[11px]"
                       >
-                        Inspect Source
+                        View Letter
                       </button>
                       <span>•</span>
                       <button
@@ -345,7 +357,7 @@ export const AdminTemplatesPage: React.FC = () => {
                         }}
                         className="text-slate-600 hover:text-gov-blue font-medium text-[11px]"
                       >
-                        Preview
+                        Full Screen Preview
                       </button>
                     </div>
                   </div>
@@ -354,7 +366,7 @@ export const AdminTemplatesPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Active Template Inspection */}
+          {/* Formatted A4 Letter View (No Raw HTML Source Code!) */}
           <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-6 space-y-4 shadow-xs">
             {activeTemplateDetails ? (
               <div className="space-y-4">
@@ -367,7 +379,7 @@ export const AdminTemplatesPage: React.FC = () => {
                       </span>
                     </div>
                     <p className="text-xs text-slate-400 mt-0.5">
-                      Letter {selectedLetter.letterNumber} &bull; Mode: {activeTemplateDetails.editor_mode || 'raw_html'}
+                      Letter {selectedLetter.letterNumber} &bull; Formatted Letter View
                     </p>
                   </div>
 
@@ -393,67 +405,48 @@ export const AdminTemplatesPage: React.FC = () => {
                       className="px-3 py-1.5 border border-slate-300 rounded text-xs font-semibold hover:bg-slate-50 text-slate-700 flex items-center gap-1.5"
                     >
                       <Eye className="w-3.5 h-3.5" />
-                      <span>Preview Formatted</span>
+                      <span>Full Preview</span>
                     </button>
                   </div>
                 </div>
 
-                <div className="space-y-2 text-xs">
-                  <span className="font-bold text-slate-700 block">Template Content (HTML &amp; Placeholders):</span>
-                  <pre className="p-4 bg-slate-900 text-slate-100 rounded-lg text-[11px] overflow-x-auto max-h-96 font-mono leading-relaxed whitespace-pre-wrap">
-                    {activeTemplateDetails.content_html}
-                  </pre>
+                {/* Actual Formatted Letter Paper */}
+                <div className="bg-slate-100 p-4 rounded-lg border border-slate-200 max-h-[520px] overflow-y-auto">
+                  <div
+                    className="bg-white border border-slate-300 shadow-xs p-6 sm:p-8 rounded font-serif text-xs sm:text-sm leading-relaxed text-black"
+                    dangerouslySetInnerHTML={{ __html: formattedLetterHtml }}
+                  />
                 </div>
               </div>
             ) : (
-              <div className="py-20 text-center text-xs text-slate-400">Select a template to view details</div>
+              <div className="py-20 text-center text-xs text-slate-400">Select a letter to view its formatted document</div>
             )}
           </div>
         </div>
       )}
 
-      {/* New Version Modal */}
+      {/* New Version Modal (Letter Format Editor) */}
       {showNewVersionModal && selectedLetter && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-3xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
-            <h3 className="font-bold text-slate-900 text-base">
-              Create New Version for Letter {selectedLetter.letterNumber}
-            </h3>
-
-            <form onSubmit={handleSaveNewVersion} className="space-y-3 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Version Tag:</label>
-                  <input
-                    type="text"
-                    value={newVersion}
-                    onChange={e => setNewVersion(e.target.value)}
-                    required
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Document Title:</label>
-                  <input
-                    type="text"
-                    value={newTitle}
-                    onChange={e => setNewTitle(e.target.value)}
-                    required
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                  />
-                </div>
-              </div>
-
-              {editorMode === 'rich_text' ? (
-                <RichTextEditor value={newBodyHtml} onChange={setNewBodyHtml} />
-              ) : (
-                <textarea
-                  rows={12}
-                  value={newContentHtml}
-                  onChange={e => setNewContentHtml(e.target.value)}
-                  className="w-full p-3 font-mono border border-slate-300 rounded-lg bg-slate-50"
+          <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-4xl w-full p-6 space-y-4 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b pb-3">
+              <h3 className="font-bold text-slate-900 text-base">
+                Edit Letter {selectedLetter.letterNumber} (Save as Version {newVersion})
+              </h3>
+              <div className="flex items-center gap-2 text-xs">
+                <span className="font-semibold text-slate-600">Version:</span>
+                <input
+                  type="text"
+                  value={newVersion}
+                  onChange={e => setNewVersion(e.target.value)}
+                  required
+                  className="w-20 px-2 py-1 border border-slate-300 rounded font-mono text-xs"
                 />
-              )}
+              </div>
+            </div>
+
+            <form onSubmit={handleSaveNewVersion} className="space-y-4 text-xs">
+              <LetterSheetEditor value={letterSheet} onChange={setLetterSheet} />
 
               <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg">
                 <label className="flex items-center gap-2 cursor-pointer">
@@ -482,7 +475,7 @@ export const AdminTemplatesPage: React.FC = () => {
                   disabled={isSaving}
                   className="px-5 py-2 bg-gov-blue hover:bg-gov-navy text-white font-bold rounded-lg"
                 >
-                  {isSaving ? 'Saving...' : 'Save Version'}
+                  {isSaving ? 'Saving...' : 'Save Letter Version'}
                 </button>
               </div>
             </form>
@@ -495,13 +488,13 @@ export const AdminTemplatesPage: React.FC = () => {
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-3xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center border-b pb-3">
-              <h3 className="font-bold text-slate-900 text-sm">Live Formatted Preview</h3>
+              <h3 className="font-bold text-slate-900 text-sm">Formatted Letter Preview (With Sample Applicant)</h3>
               <button onClick={() => setShowPreviewModal(false)} className="text-xs text-slate-500 hover:text-slate-800 font-bold">
                 ✕ Close
               </button>
             </div>
             <div
-              className="p-6 bg-slate-50 border rounded-lg font-serif text-xs leading-relaxed space-y-4"
+              className="p-6 bg-white border border-slate-300 rounded-lg font-serif text-xs leading-relaxed space-y-4"
               dangerouslySetInnerHTML={{ __html: previewHtml }}
             />
           </div>

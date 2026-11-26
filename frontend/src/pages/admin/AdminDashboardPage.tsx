@@ -201,6 +201,12 @@ export const AdminDashboardPage: React.FC = () => {
                         <span>0 letters enabled — toggle at least 1 letter ON below to display publicly.</span>
                       </p>
                     )}
+                    {!isOpen && enabledCount > 0 && (
+                      <p className="text-[11px] text-amber-700 font-semibold mt-1 flex items-center gap-1">
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                        <span>Topic is {c.status.toUpperCase()} — click &ldquo;Open Topic&rdquo; to make its {enabledCount} enabled letter(s) visible to the public.</span>
+                      </p>
+                    )}
                   </div>
 
                   <button

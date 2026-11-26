@@ -6,11 +6,8 @@ import {
   Eye,
   Edit2,
   Trash2,
-  CheckCircle2,
   AlertTriangle,
   ExternalLink,
-  Code,
-  Sparkles,
   Power,
   ChevronDown,
   ChevronUp
@@ -27,7 +24,7 @@ import {
   previewTemplate
 } from '../../services/api';
 import { CampaignItem, CampaignLetterItem } from '../../types';
-import { RichTextEditor } from '../../components/RichTextEditor';
+import { LetterSheetEditor, LetterSheetValue } from '../../components/LetterSheetEditor';
 
 export const AdminCampaignsPage: React.FC = () => {
   const [searchParams] = useSearchParams();
@@ -49,7 +46,7 @@ export const AdminCampaignsPage: React.FC = () => {
     targetAuthorityEmail: '',
     emailSubjectTemplate: '',
     idPrefix: 'OBJ',
-    status: 'draft' as 'draft' | 'open' | 'closed' | 'archived',
+    status: 'open' as 'draft' | 'open' | 'closed' | 'archived',
     letterSelectionMode: 'all_enabled' as 'all_enabled' | 'user_selectable',
     duplicatePolicy: 'one_per_phone' as 'one_per_phone' | 'one_per_email' | 'one_per_phone_or_email' | 'unlimited',
     formPreset: 'general_citizen' as 'lakshadweep_resident' | 'general_citizen' | 'custom',
@@ -58,42 +55,44 @@ export const AdminCampaignsPage: React.FC = () => {
   });
   const [savingCampaign, setSavingCampaign] = useState<boolean>(false);
 
-  // Add / Edit Letter Modal
+  // Add / Edit Letter Modal (Pure Letter Sheet Format)
   const [showLetterModal, setShowLetterModal] = useState<boolean>(false);
   const [letterTargetCampaign, setLetterTargetCampaign] = useState<CampaignItem | null>(null);
   const [editingLetter, setEditingLetter] = useState<CampaignLetterItem | null>(null);
-  const [letterForm, setLetterForm] = useState({
+  const [letterSheet, setLetterSheet] = useState<LetterSheetValue>({
     title: '',
     badgeLabel: '',
-    targetEmailOverride: '',
+    toBlock: '',
     subject: '',
     reference: '',
-    toBlock: '',
-    copyToText: '',
     bodyHtml: '',
-    contentHtml: '',
-    editorMode: 'rich_text' as 'rich_text' | 'raw_html',
-    autoWrapper: true,
-    isEnabled: true,
-    version: '1.0'
+    copyToText: '',
+    autoWrapper: true
   });
+  const [isEnabledOnAdd, setIsEnabledOnAdd] = useState<boolean>(true);
+  const [openTopicOnSave, setOpenTopicOnSave] = useState<boolean>(true);
+  const [letterVersion, setLetterVersion] = useState<string>('1.0');
   const [savingLetter, setSavingLetter] = useState<boolean>(false);
 
   // Live Preview Modal
   const [previewHtml, setPreviewHtml] = useState<string>('');
   const [showPreviewModal, setShowPreviewModal] = useState<boolean>(false);
 
-  const loadCampaigns = async () => {
+  const loadCampaigns = async (selectId?: number) => {
     setLoading(true);
     setError('');
     try {
       const list = await getAdminCampaigns();
       setCampaigns(list);
-      if (expandedId === null && list.length > 0) {
+      if (selectId) {
+        setExpandedId(selectId);
+      } else if (expandedId === null && list.length > 0) {
         setExpandedId(list[0].id);
       }
+      return list;
     } catch (err: any) {
       setError(err.message || 'Failed to load objection topics');
+      return [];
     } finally {
       setLoading(false);
     }
@@ -157,12 +156,18 @@ export const AdminCampaignsPage: React.FC = () => {
     try {
       if (editingCampaign) {
         await updateCampaign(editingCampaign.id, campForm);
+        setShowCampaignModal(false);
+        await loadCampaigns(editingCampaign.id);
       } else {
         const res = await createCampaign(campForm);
-        if (res.campaignId) setExpandedId(res.campaignId);
+        setShowCampaignModal(false);
+        const list = await loadCampaigns(res.campaignId);
+        const created = list.find(item => item.id === res.campaignId);
+        if (created) {
+          // Guide admin immediately to author Letter 1 in visual letter format
+          openAddLetterModal(created);
+        }
       }
-      setShowCampaignModal(false);
-      await loadCampaigns();
     } catch (err: any) {
       alert(err.message || 'Failed to save objection topic');
     } finally {
@@ -174,12 +179,12 @@ export const AdminCampaignsPage: React.FC = () => {
     const nextStatus = c.status === 'open' ? 'closed' : 'open';
     const msg =
       nextStatus === 'open'
-        ? `Open "${c.title}" for the public? Any enabled letters inside it will become clickable on the homepage.`
+        ? `Open "${c.title}" for the public? All enabled letters inside it will appear on the public homepage.`
         : `Close "${c.title}"? New public submissions will stop, while existing submissions remain trackable.`;
     if (!window.confirm(msg)) return;
     try {
       await updateCampaignStatus(c.id, nextStatus);
-      await loadCampaigns();
+      await loadCampaigns(c.id);
     } catch (err: any) {
       alert(err.message || 'Failed to update status');
     }
@@ -199,22 +204,20 @@ export const AdminCampaignsPage: React.FC = () => {
     setLetterTargetCampaign(c);
     setEditingLetter(null);
     const nextNum = (c.letters?.length || 0) + 1;
-    setLetterForm({
+    setLetterSheet({
       title: '',
       badgeLabel: `Letter ${nextNum}`,
-      targetEmailOverride: '',
+      toBlock: c.targetAuthorityName || '',
       subject: `Objections and suggestions regarding ${c.title}`,
       reference: c.statutoryNotice || '',
-      toBlock: c.targetAuthorityName || '',
-      copyToText: '',
       bodyHtml:
         '<p>1. The undersigned submits these formal objections and suggestions for your kind consideration.</p><p>2. [Enter your objection points here...]</p>',
-      contentHtml: '',
-      editorMode: 'rich_text',
-      autoWrapper: true,
-      isEnabled: true,
-      version: '1.0'
+      copyToText: '',
+      autoWrapper: true
     });
+    setIsEnabledOnAdd(true);
+    setOpenTopicOnSave(c.status !== 'open');
+    setLetterVersion('1.0');
     setShowLetterModal(true);
   };
 
@@ -223,37 +226,34 @@ export const AdminCampaignsPage: React.FC = () => {
     setEditingLetter(l);
     const parts = (l.activeVersion || '1.0').split('.');
     const nextVer = `${parts[0]}.${parseInt(parts[1] || '0', 10) + 1}`;
-    const isRich = l.editorMode === 'rich_text' || Boolean(l.autoWrapper);
-    setLetterForm({
+    const hasWrapper = Boolean(l.autoWrapper);
+
+    setLetterSheet({
       title: l.title,
       badgeLabel: l.badgeLabel || '',
-      targetEmailOverride: l.targetEmailOverride || '',
+      toBlock: l.toBlock || c.targetAuthorityName || '',
       subject: l.subject || '',
       reference: l.reference || '',
-      toBlock: l.toBlock || c.targetAuthorityName || '',
+      bodyHtml: hasWrapper ? (l.bodyHtml || '') : (l.contentHtml || l.bodyHtml || ''),
       copyToText: (l.copyTo || []).join('\n'),
-      bodyHtml: l.bodyHtml || (isRich ? l.contentHtml || '' : ''),
-      contentHtml: l.contentHtml || '',
-      editorMode: l.editorMode || 'raw_html',
-      autoWrapper: Boolean(l.autoWrapper),
-      isEnabled: l.isEnabled,
-      version: nextVer
+      autoWrapper: hasWrapper
     });
+    setOpenTopicOnSave(false);
+    setLetterVersion(nextVer);
     setShowLetterModal(true);
   };
 
   const handleSaveLetter = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!letterTargetCampaign) return;
-    const isRaw = letterForm.editorMode === 'raw_html';
-    if (!letterForm.title.trim() || (isRaw ? !letterForm.contentHtml.trim() : !letterForm.bodyHtml.trim())) {
-      alert('Letter title and content are required.');
+    if (!letterSheet.title.trim() || !letterSheet.bodyHtml.trim()) {
+      alert('Letter title and letter body content are required.');
       return;
     }
 
     setSavingLetter(true);
     try {
-      const copyToArr = letterForm.copyToText
+      const copyToArr = letterSheet.copyToText
         .split(/\r?\n/)
         .map(s => s.trim())
         .filter(Boolean);
@@ -263,37 +263,40 @@ export const AdminCampaignsPage: React.FC = () => {
           campaignId: letterTargetCampaign.id,
           campaignLetterId: editingLetter.id,
           letterNumber: editingLetter.letterNumber,
-          title: letterForm.title.trim(),
-          version: letterForm.version || '1.1',
-          subject: letterForm.subject,
-          reference: letterForm.reference,
-          toBlock: letterForm.toBlock,
+          title: letterSheet.title.trim(),
+          version: letterVersion || '1.1',
+          subject: letterSheet.subject,
+          reference: letterSheet.reference,
+          toBlock: letterSheet.toBlock,
           copyTo: copyToArr,
-          bodyHtml: letterForm.bodyHtml,
-          contentHtml: isRaw ? letterForm.contentHtml : letterForm.bodyHtml,
-          editorMode: letterForm.editorMode,
-          autoWrapper: isRaw ? false : letterForm.autoWrapper,
+          bodyHtml: letterSheet.bodyHtml,
+          contentHtml: letterSheet.bodyHtml,
+          editorMode: 'rich_text',
+          autoWrapper: letterSheet.autoWrapper,
           activateImmediately: true
         });
       } else {
         await addCampaignLetter(letterTargetCampaign.id, {
-          title: letterForm.title.trim(),
-          badgeLabel: letterForm.badgeLabel,
-          targetEmailOverride: letterForm.targetEmailOverride || null,
-          isEnabled: letterForm.isEnabled,
-          subject: letterForm.subject,
-          reference: letterForm.reference,
-          toBlock: letterForm.toBlock,
+          title: letterSheet.title.trim(),
+          badgeLabel: letterSheet.badgeLabel,
+          isEnabled: isEnabledOnAdd,
+          subject: letterSheet.subject,
+          reference: letterSheet.reference,
+          toBlock: letterSheet.toBlock,
           copyTo: copyToArr,
-          bodyHtml: letterForm.bodyHtml,
-          contentHtml: isRaw ? letterForm.contentHtml : letterForm.bodyHtml,
-          editorMode: letterForm.editorMode,
-          autoWrapper: isRaw ? false : letterForm.autoWrapper
+          bodyHtml: letterSheet.bodyHtml,
+          contentHtml: letterSheet.bodyHtml,
+          editorMode: 'rich_text',
+          autoWrapper: letterSheet.autoWrapper
         });
+
+        if (openTopicOnSave && letterTargetCampaign.status !== 'open') {
+          await updateCampaignStatus(letterTargetCampaign.id, 'open');
+        }
       }
 
       setShowLetterModal(false);
-      await loadCampaigns();
+      await loadCampaigns(letterTargetCampaign.id);
     } catch (err: any) {
       alert(err.message || 'Failed to save letter');
     } finally {
@@ -303,16 +306,15 @@ export const AdminCampaignsPage: React.FC = () => {
 
   const handlePreviewDraftLetter = async () => {
     try {
-      const isRaw = letterForm.editorMode === 'raw_html';
       const html = await previewTemplate({
-        title: letterForm.title || 'Draft Objection Letter',
-        toBlock: letterForm.toBlock,
-        subject: letterForm.subject,
-        reference: letterForm.reference,
-        copyTo: letterForm.copyToText,
-        bodyHtml: letterForm.bodyHtml,
-        contentHtml: isRaw ? letterForm.contentHtml : letterForm.bodyHtml,
-        autoWrapper: isRaw ? false : letterForm.autoWrapper,
+        title: letterSheet.title || 'Draft Objection Letter',
+        toBlock: letterSheet.toBlock,
+        subject: letterSheet.subject,
+        reference: letterSheet.reference,
+        copyTo: letterSheet.copyToText,
+        bodyHtml: letterSheet.bodyHtml,
+        contentHtml: letterSheet.bodyHtml,
+        autoWrapper: letterSheet.autoWrapper,
         allowCustomRemarks: letterTargetCampaign?.allowCustomRemarks
       });
       setPreviewHtml(html);
@@ -344,14 +346,13 @@ export const AdminCampaignsPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-slate-900">
             Objection Topics &amp; Letter Controls
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Create objection topics, manually author letter content, and toggle each topic or individual letter ON/OFF.
+            Create objection topics, write letters in formal letter format, and toggle each topic or individual letter ON/OFF.
           </p>
         </div>
 
@@ -365,9 +366,7 @@ export const AdminCampaignsPage: React.FC = () => {
       </div>
 
       {error && (
-        <div className="p-4 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl">
-          {error}
-        </div>
+        <div className="p-4 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl">{error}</div>
       )}
 
       {loading ? (
@@ -390,7 +389,6 @@ export const AdminCampaignsPage: React.FC = () => {
                   isOpen ? 'border-emerald-300' : 'border-slate-200'
                 }`}
               >
-                {/* Campaign Header Row */}
                 <div className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                   <div className="space-y-1.5 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -398,10 +396,10 @@ export const AdminCampaignsPage: React.FC = () => {
                         className={`text-[11px] font-extrabold px-2.5 py-0.5 rounded-full ${
                           isOpen
                             ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                            : 'bg-slate-100 text-slate-700 border border-slate-300'
+                            : 'bg-red-100 text-red-800 border border-red-200'
                         }`}
                       >
-                        {isOpen ? '● OPEN FOR PUBLIC' : c.status.toUpperCase()}
+                        {isOpen ? '● OPEN FOR PUBLIC' : `${c.status.toUpperCase()} (HIDDEN FROM PUBLIC)`}
                       </span>
                       <span className="text-[11px] font-semibold px-2 py-0.5 bg-blue-50 text-gov-blue rounded border border-blue-200">
                         {c.category}
@@ -416,15 +414,32 @@ export const AdminCampaignsPage: React.FC = () => {
                       <p className="text-xs text-slate-600 max-w-3xl">{c.shortDescription}</p>
                     )}
 
+                    {/* Guardrail 1: Open topic with 0 enabled letters */}
                     {isOpen && enabledCount === 0 && (
                       <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-amber-50 border border-amber-300 rounded text-[11px] font-semibold text-amber-800 mt-1">
-                        <AlertTriangle className="w-3.5 h-3.5" />
-                        <span>Topic is OPEN, but 0 letters are toggled ON. Add or enable at least 1 letter to show it to the public.</span>
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <span>Topic is OPEN, but 0 letters are ON. Add or enable at least 1 letter to show it to the public.</span>
+                      </div>
+                    )}
+
+                    {/* Guardrail 2: Closed/Draft topic with enabled letters */}
+                    {!isOpen && enabledCount > 0 && (
+                      <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-amber-50 border border-amber-300 rounded-lg text-[11px] font-semibold text-amber-900 mt-1">
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        <span>
+                          You have {enabledCount} letter(s) ON, but this topic is currently <strong>{c.status.toUpperCase()}</strong> so it is hidden from the public.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleCampaignStatus(c)}
+                          className="underline font-bold text-emerald-700 hover:text-emerald-900"
+                        >
+                          Open Topic Now &rarr;
+                        </button>
                       </div>
                     )}
                   </div>
 
-                  {/* Topic Controls */}
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       onClick={() => handleToggleCampaignStatus(c)}
@@ -467,7 +482,7 @@ export const AdminCampaignsPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Nested Per-Letter Management & Individual ON/OFF Toggles */}
+                {/* Per-Letter Management */}
                 {isExpanded && (
                   <div className="border-t border-slate-200 bg-slate-50/70 p-5 space-y-4">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -476,7 +491,7 @@ export const AdminCampaignsPage: React.FC = () => {
                           Added Letters ({letters.length}) &mdash; Separate Toggle Per Letter
                         </h3>
                         <p className="text-[11px] text-slate-500">
-                          Turn individual letters ON or OFF for future public submissions without affecting past records.
+                          Write letters in formal letter format and toggle individual letters ON or OFF for the public.
                         </p>
                       </div>
 
@@ -520,15 +535,11 @@ export const AdminCampaignsPage: React.FC = () => {
                                 <span className="text-[10px] font-mono px-1.5 py-0.5 bg-slate-100 rounded text-slate-600">
                                   v{l.activeVersion || '1.0'}
                                 </span>
-                                <span className="text-[10px] px-1.5 py-0.5 bg-slate-100 rounded text-slate-600">
-                                  {l.editorMode === 'rich_text' ? 'Rich Text' : 'HTML'}
-                                </span>
                               </div>
                               <p className="font-bold text-sm text-slate-900">{l.title}</p>
                             </div>
 
                             <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                              {/* Separate Per-Letter Toggle Switch */}
                               <button
                                 type="button"
                                 onClick={() => handleToggleLetter(l)}
@@ -539,11 +550,7 @@ export const AdminCampaignsPage: React.FC = () => {
                                 }`}
                                 title="Toggle this individual letter ON or OFF for public"
                               >
-                                <span
-                                  className={`w-2.5 h-2.5 rounded-full ${
-                                    l.isEnabled ? 'bg-emerald-600' : 'bg-slate-400'
-                                  }`}
-                                />
+                                <span className={`w-2.5 h-2.5 rounded-full ${l.isEnabled ? 'bg-emerald-600' : 'bg-slate-400'}`} />
                                 <span>{l.isEnabled ? 'ON (Active)' : 'OFF (Hidden)'}</span>
                               </button>
 
@@ -552,7 +559,7 @@ export const AdminCampaignsPage: React.FC = () => {
                                 className="px-2.5 py-1.5 border border-slate-300 hover:bg-slate-50 rounded-lg text-xs font-semibold text-slate-700 flex items-center gap-1"
                               >
                                 <Eye className="w-3.5 h-3.5" />
-                                <span>Preview</span>
+                                <span>View Letter</span>
                               </button>
 
                               <button
@@ -560,7 +567,7 @@ export const AdminCampaignsPage: React.FC = () => {
                                 className="px-2.5 py-1.5 bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 rounded-lg text-xs font-semibold flex items-center gap-1"
                               >
                                 <Edit2 className="w-3.5 h-3.5" />
-                                <span>Edit Content</span>
+                                <span>Edit Letter</span>
                               </button>
 
                               <button
@@ -629,7 +636,7 @@ export const AdminCampaignsPage: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Initial Status</label>
+                  <label className="block font-semibold text-slate-700 mb-1">Topic Status</label>
                   <select
                     value={campForm.status}
                     onChange={e => setCampForm({ ...campForm, status: e.target.value as any })}
@@ -761,7 +768,7 @@ export const AdminCampaignsPage: React.FC = () => {
                   disabled={savingCampaign}
                   className="px-5 py-2 bg-gov-blue hover:bg-gov-navy text-white font-bold rounded-lg"
                 >
-                  {savingCampaign ? 'Saving...' : editingCampaign ? 'Save Changes' : 'Create Topic & Add Letters'}
+                  {savingCampaign ? 'Saving...' : editingCampaign ? 'Save Changes' : 'Create Topic & Add Letter'}
                 </button>
               </div>
             </form>
@@ -769,161 +776,61 @@ export const AdminCampaignsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Add / Edit Letter Content Modal (Rich Text + Raw HTML) */}
+      {/* Add / Edit Letter Modal (Pure Letter Sheet Format — No Raw HTML) */}
       {showLetterModal && letterTargetCampaign && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-3xl w-full p-6 space-y-4 max-h-[92vh] overflow-y-auto">
+          <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-4xl w-full p-6 space-y-4 max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b pb-3">
               <div>
                 <h3 className="font-bold text-slate-900 text-base">
                   {editingLetter
-                    ? `Edit Letter ${editingLetter.letterNumber} (Saves as v${letterForm.version})`
-                    : `Add New Letter to "${letterTargetCampaign.title}"`}
+                    ? `Edit Letter ${editingLetter.letterNumber} (Saves as v${letterVersion})`
+                    : `Write New Letter for "${letterTargetCampaign.title}"`}
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  Author the letter manually using the Rich Text Editor or switch to Raw HTML.
+                  Compose your letter directly in formal A4 letter format below. Applicant details and signature are filled automatically.
                 </p>
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setLetterForm({
-                      ...letterForm,
-                      editorMode: letterForm.editorMode === 'rich_text' ? 'raw_html' : 'rich_text'
-                    })
-                  }
-                  className="px-2.5 py-1 border border-slate-300 rounded text-[11px] font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-1"
-                >
-                  <Code className="w-3.5 h-3.5" />
-                  <span>{letterForm.editorMode === 'rich_text' ? 'Switch to Raw HTML' : 'Switch to Rich Text'}</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => setShowLetterModal(false)}
+                className="text-xs text-slate-500 hover:text-slate-800 font-bold"
+              >
+                ✕ Close
+              </button>
             </div>
 
-            <form onSubmit={handleSaveLetter} className="space-y-3 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="sm:col-span-2">
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Letter Title <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Objections to Proposed Rules 2026"
-                    value={letterForm.title}
-                    onChange={e => setLetterForm({ ...letterForm, title: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Short Badge Label</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Board Rules"
-                    value={letterForm.badgeLabel}
-                    onChange={e => setLetterForm({ ...letterForm, badgeLabel: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                  />
-                </div>
-              </div>
-
-              {letterForm.editorMode === 'rich_text' ? (
-                <>
-                  <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-gov-navy">
-                      <Sparkles className="w-4 h-4 text-gov-blue shrink-0" />
-                      <span>
-                        <strong>Auto-Wrapper Enabled:</strong> Automatically adds the applicant&rsquo;s <em>From:</em> header, <em>Place/Date</em>, and <em>Signature</em> around your letter body.
-                      </span>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={letterForm.autoWrapper}
-                      onChange={e => setLetterForm({ ...letterForm, autoWrapper: e.target.checked })}
-                      className="w-4 h-4 text-gov-blue rounded"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">To (Recipient Block)</label>
-                      <textarea
-                        rows={3}
-                        placeholder="Line 1: Designation&#10;Line 2: Department&#10;Line 3: Address / Email"
-                        value={letterForm.toBlock}
-                        onChange={e => setLetterForm({ ...letterForm, toBlock: e.target.value })}
-                        className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">Copy To (CC) — One per line (Optional)</label>
-                      <textarea
-                        rows={3}
-                        placeholder="The Administrator...&#10;The Secretary..."
-                        value={letterForm.copyToText}
-                        onChange={e => setLetterForm({ ...letterForm, copyToText: e.target.value })}
-                        className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Subject Line</label>
-                    <input
-                      type="text"
-                      value={letterForm.subject}
-                      onChange={e => setLetterForm({ ...letterForm, subject: e.target.value })}
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Reference Line (Optional)</label>
-                    <input
-                      type="text"
-                      value={letterForm.reference}
-                      onChange={e => setLetterForm({ ...letterForm, reference: e.target.value })}
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">
-                      Letter Body Content <span className="text-red-500">*</span>
-                    </label>
-                    <RichTextEditor
-                      value={letterForm.bodyHtml}
-                      onChange={html => setLetterForm({ ...letterForm, bodyHtml: html })}
-                    />
-                  </div>
-                </>
-              ) : (
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Full HTML Content (with Placeholders like {'{{FULL_NAME}}'}, {'{{SIGNATURE}}'})
-                  </label>
-                  <textarea
-                    rows={12}
-                    value={letterForm.contentHtml}
-                    onChange={e => setLetterForm({ ...letterForm, contentHtml: e.target.value })}
-                    className="w-full p-3 font-mono border border-slate-300 rounded-lg bg-slate-50"
-                  />
-                </div>
-              )}
+            <form onSubmit={handleSaveLetter} className="space-y-4 text-xs">
+              <LetterSheetEditor value={letterSheet} onChange={setLetterSheet} />
 
               {!editingLetter && (
-                <label className="flex items-center gap-2 p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={letterForm.isEnabled}
-                    onChange={e => setLetterForm({ ...letterForm, isEnabled: e.target.checked })}
-                    className="w-4 h-4 text-emerald-600 rounded"
-                  />
-                  <span className="font-semibold text-emerald-900">
-                    Turn this letter ON immediately for public submissions
-                  </span>
-                </label>
+                <div className="space-y-2">
+                  <label className="flex items-center gap-2 p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={isEnabledOnAdd}
+                      onChange={e => setIsEnabledOnAdd(e.target.checked)}
+                      className="w-4 h-4 text-emerald-600 rounded"
+                    />
+                    <span className="font-semibold text-emerald-900">
+                      Turn this letter ON immediately for public submissions
+                    </span>
+                  </label>
+
+                  {letterTargetCampaign.status !== 'open' && (
+                    <label className="flex items-center gap-2 p-2.5 bg-amber-50 border border-amber-300 rounded-lg cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={openTopicOnSave}
+                        onChange={e => setOpenTopicOnSave(e.target.checked)}
+                        className="w-4 h-4 text-amber-600 rounded"
+                      />
+                      <span className="font-semibold text-amber-900">
+                        This topic is currently {letterTargetCampaign.status.toUpperCase()} — also OPEN this topic so the public can see &amp; submit this letter immediately
+                      </span>
+                    </label>
+                  )}
+                </div>
               )}
 
               <div className="flex flex-wrap justify-between items-center gap-2 pt-3 border-t">
@@ -933,7 +840,7 @@ export const AdminCampaignsPage: React.FC = () => {
                   className="px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 font-semibold flex items-center gap-1.5"
                 >
                   <Eye className="w-3.5 h-3.5" />
-                  <span>Preview Formatted Letter</span>
+                  <span>Preview Final A4 Letter</span>
                 </button>
 
                 <div className="flex gap-2">
@@ -949,7 +856,7 @@ export const AdminCampaignsPage: React.FC = () => {
                     disabled={savingLetter}
                     className="px-5 py-2 bg-gov-blue hover:bg-gov-navy text-white font-bold rounded-lg"
                   >
-                    {savingLetter ? 'Saving...' : editingLetter ? 'Save New Version' : 'Add Letter'}
+                    {savingLetter ? 'Saving...' : editingLetter ? 'Save New Version' : 'Save Letter'}
                   </button>
                 </div>
               </div>
@@ -958,18 +865,18 @@ export const AdminCampaignsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Preview Modal */}
+      {/* Formatted A4 Letter Preview Modal */}
       {showPreviewModal && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-3xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center border-b pb-3">
-              <h3 className="font-bold text-slate-900 text-sm">Live Formatted Preview (Sample Applicant)</h3>
+              <h3 className="font-bold text-slate-900 text-sm">Formatted Letter Preview (With Sample Applicant)</h3>
               <button onClick={() => setShowPreviewModal(false)} className="text-xs text-slate-500 hover:text-slate-800 font-bold">
                 ✕ Close
               </button>
             </div>
             <div
-              className="p-6 bg-white border rounded-lg font-serif text-xs leading-relaxed space-y-4"
+              className="p-6 bg-white border border-slate-300 rounded-lg font-serif text-xs leading-relaxed space-y-4"
               dangerouslySetInnerHTML={{ __html: previewHtml }}
             />
           </div>
