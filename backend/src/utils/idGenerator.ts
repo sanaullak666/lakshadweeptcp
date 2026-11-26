@@ -1,9 +1,10 @@
 import crypto from 'crypto';
 import pool from '../config/database';
 
-export async function generateSubmissionId(conn?: any): Promise<string> {
+export async function generateSubmissionId(conn?: any, idPrefix: string = 'LDR'): Promise<string> {
   const currentYear = new Date().getFullYear();
-  const prefix = `LDR-${currentYear}-`;
+  const cleanPrefix = (idPrefix || 'OBJ').toUpperCase().replace(/[^A-Z0-9]/g, '').substring(0, 10) || 'OBJ';
+  const prefix = `${cleanPrefix}-${currentYear}-`;
   const executor = conn || pool;
 
   // Try PostgreSQL atomic sequence first for 100% collision-free concurrent IDs

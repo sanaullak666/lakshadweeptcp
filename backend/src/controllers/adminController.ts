@@ -70,7 +70,6 @@ export async function adminLogin(req: Request, res: Response) {
         role: admin.role
       }
     });
-
   } catch (err: any) {
     console.error('[adminLogin Error]:', err);
     return res.status(500).json({ success: false, message: 'Server error during authentication' });
@@ -91,47 +90,46 @@ export async function adminLogout(req: AuthenticatedRequest, res: Response) {
 
 export async function getDashboardStats(req: AuthenticatedRequest, res: Response) {
   try {
-    // 1. Total Submissions
-    const [[{ total }]]: any = await pool.query('SELECT COUNT(*) AS total FROM submissions');
+    const campaignId = req.query.campaignId ? parseInt(String(req.query.campaignId), 10) : null;
+    const campWhere = campaignId ? 'WHERE campaign_id = ?' : '';
+    const campAnd = campaignId ? 'AND campaign_id = ?' : '';
+    const campParams = campaignId ? [campaignId] : [];
 
-    // 2. Today's Submissions
+    const [[{ total }]]: any = await pool.query(`SELECT COUNT(*) AS total FROM submissions ${campWhere}`, campParams);
     const [[{ today }]]: any = await pool.query(
-      'SELECT COUNT(*) AS today FROM submissions WHERE DATE(created_at) = CURDATE()'
+      `SELECT COUNT(*) AS today FROM submissions WHERE DATE(created_at) = CURDATE() ${campAnd}`,
+      campParams
     );
-
-    // 3. This Week's Submissions
     const [[{ thisWeek }]]: any = await pool.query(
-      'SELECT COUNT(*) AS thisWeek FROM submissions WHERE created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)'
+      `SELECT COUNT(*) AS thisWeek FROM submissions WHERE created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY) ${campAnd}`,
+      campParams
     );
-
-    // 4. This Month's Submissions
     const [[{ thisMonth }]]: any = await pool.query(
-      'SELECT COUNT(*) AS thisMonth FROM submissions WHERE created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)'
+      `SELECT COUNT(*) AS thisMonth FROM submissions WHERE created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY) ${campAnd}`,
+      campParams
     );
 
-    // 5. Counts by Status
-    const [statusCounts]: any = await pool.query(`
-      SELECT status, COUNT(*) AS count 
-      FROM submissions 
-      GROUP BY status
-    `);
+    const [statusCounts]: any = await pool.query(
+      `SELECT status, COUNT(*) AS count FROM submissions ${campWhere} GROUP BY status`,
+      campParams
+    );
 
-    // 6. Submissions by Island
-    const [islandCounts]: any = await pool.query(`
-      SELECT island, COUNT(*) AS count 
-      FROM submissions 
-      GROUP BY island 
-      ORDER BY count DESC
-    `);
+    const [islandCounts]: any = await pool.query(
+      `SELECT COALESCE(NULLIF(TRIM(island), ''), 'General') AS island, COUNT(*) AS count
+       FROM submissions ${campWhere}
+       GROUP BY COALESCE(NULLIF(TRIM(island), ''), 'General')
+       ORDER BY count DESC`,
+      campParams
+    );
 
-    // 7. Recent Submissions Trend (Last 14 days)
-    const [timeline]: any = await pool.query(`
-      SELECT DATE(created_at) as date, COUNT(*) as count 
-      FROM submissions 
-      WHERE created_at >= DATE_SUB(NOW(), INTERVAL 14 DAY) 
-      GROUP BY DATE(created_at) 
-      ORDER BY date ASC
-    `);
+    const [timeline]: any = await pool.query(
+      `SELECT DATE(created_at) as date, COUNT(*) as count
+       FROM submissions
+       WHERE created_at >= DATE_SUB(NOW(), INTERVAL 14 DAY) ${campAnd}
+       GROUP BY DATE(created_at)
+       ORDER BY date ASC`,
+      campParams
+    );
 
     return res.status(200).json({
       success: true,
@@ -140,12 +138,15 @@ export async function getDashboardStats(req: AuthenticatedRequest, res: Response
         today,
         thisWeek,
         thisMonth,
-        statusCounts: (statusCounts || []).reduce((acc: any, cur: any) => {
-          if (cur && cur.status) acc[cur.status] = Number(cur.count) || 0;
-          return acc;
-        }, { Submitted: 0, 'Under Review': 0, Reviewed: 0, Forwarded: 0, Rejected: 0 }),
+        statusCounts: (statusCounts || []).reduce(
+          (acc: any, cur: any) => {
+            if (cur && cur.status) acc[cur.status] = Number(cur.count) || 0;
+            return acc;
+          },
+          { Submitted: 0, 'Under Review': 0, Reviewed: 0, Forwarded: 0, Rejected: 0 }
+        ),
         islandCounts: (islandCounts || []).map((cur: any) => ({
-          island: String(cur.island || '').trim(),
+          island: String(cur.island || 'General').trim(),
           count: Number(cur.count) || 0
         })),
         timeline: (timeline || []).map((cur: any) => {
@@ -164,7 +165,6 @@ export async function getDashboardStats(req: AuthenticatedRequest, res: Response
         })
       }
     });
-
   } catch (err: any) {
     console.error('[getDashboardStats Error]:', err);
     return res.status(500).json({ success: false, message: 'Failed to retrieve dashboard statistics' });
@@ -173,13 +173,14 @@ export async function getDashboardStats(req: AuthenticatedRequest, res: Response
 
 export async function getSubmissions(req: AuthenticatedRequest, res: Response) {
   try {
-    const page = parseInt(req.query.page as string || '1', 10);
-    const limit = parseInt(req.query.limit as string || '15', 10);
+    const page = parseInt((req.query.page as string) || '1', 10);
+    const limit = parseInt((req.query.limit as string) || '15', 10);
     const offset = (page - 1) * limit;
 
-    const search = (req.query.search as string || '').trim();
+    const search = ((req.query.search as string) || '').trim();
     const island = req.query.island as string;
     const status = req.query.status as string;
+    const campaignId = req.query.campaignId as string;
     const dateRange = req.query.dateRange as string;
     const dateFrom = req.query.dateFrom as string;
     const dateTo = req.query.dateTo as string;
@@ -187,59 +188,85 @@ export async function getSubmissions(req: AuthenticatedRequest, res: Response) {
     const conditions: string[] = [];
     const params: any[] = [];
 
+    if (campaignId && campaignId !== 'All') {
+      conditions.push('s.campaign_id = ?');
+      params.push(parseInt(campaignId, 10));
+    }
+
     if (search) {
-      conditions.push('(submission_id LIKE ? OR original_submission_id LIKE ? OR full_name LIKE ? OR house_name LIKE ? OR phone LIKE ? OR email LIKE ?)');
+      conditions.push('(s.submission_id LIKE ? OR s.full_name LIKE ? OR s.house_name LIKE ? OR s.phone LIKE ? OR s.email LIKE ?)');
       const term = `%${search}%`;
-      params.push(term, term, term, term, term, term);
+      params.push(term, term, term, term, term);
     }
 
     if (island && island !== 'All') {
-      conditions.push('island = ?');
+      conditions.push('s.island = ?');
       params.push(island);
     }
 
     if (status && status !== 'All') {
-      conditions.push('status = ?');
+      conditions.push('s.status = ?');
       params.push(status);
     }
 
     if (dateRange === 'today') {
-      conditions.push('DATE(created_at) = CURDATE()');
+      conditions.push('DATE(s.created_at) = CURDATE()');
     } else if (dateRange === 'yesterday') {
-      conditions.push('DATE(created_at) = DATE_SUB(CURDATE(), INTERVAL 1 DAY)');
+      conditions.push('DATE(s.created_at) = DATE_SUB(CURDATE(), INTERVAL 1 DAY)');
     } else if (dateRange === '7days') {
-      conditions.push('created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)');
+      conditions.push('s.created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)');
     } else if (dateRange === '30days') {
-      conditions.push('created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)');
+      conditions.push('s.created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)');
     } else if (dateRange === 'custom' && dateFrom && dateTo) {
-      conditions.push('DATE(created_at) BETWEEN ? AND ?');
+      conditions.push('DATE(s.created_at) BETWEEN ? AND ?');
       params.push(dateFrom, dateTo);
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
-    // Total matching count
     const [countRows]: any = await pool.query(
-      `SELECT COUNT(*) AS total FROM submissions ${whereClause}`,
+      `SELECT COUNT(*) AS total FROM submissions s ${whereClause}`,
       params
     );
     const total = countRows[0].total;
 
-    // Paginated results
     const [rows]: any = await pool.query(
-      `SELECT id, submission_id, full_name, relationship, parent_spouse_name, 
-              house_name, island, pin_code, email, phone, place, submission_date, 
-              status, created_at, access_token 
-       FROM submissions 
-       ${whereClause} 
-       ORDER BY id DESC 
+      `SELECT s.id, s.campaign_id, c.title AS campaign_title, c.slug AS campaign_slug,
+              s.submission_id, s.full_name, s.relationship, s.parent_spouse_name,
+              s.house_name, s.island, s.pin_code, s.email, s.phone, s.place, s.submission_date,
+              s.status, s.created_at, s.access_token
+       FROM submissions s
+       LEFT JOIN campaigns c ON c.id = s.campaign_id
+       ${whereClause}
+       ORDER BY s.id DESC
        LIMIT ? OFFSET ?`,
       [...params, limit, offset]
     );
 
+    // Attach generated letter numbers per submission
+    const subIds = (rows || []).map((r: any) => r.submission_id);
+    const lettersBySub = new Map<string, number[]>();
+    if (subIds.length > 0) {
+      const placeholders = subIds.map(() => '?').join(',');
+      const [letterRows]: any = await pool.query(
+        `SELECT submission_id, letter_number FROM objection_letters WHERE submission_id IN (${placeholders}) ORDER BY letter_number ASC`,
+        subIds
+      );
+      for (const lr of letterRows || []) {
+        const list = lettersBySub.get(lr.submission_id) || [];
+        list.push(Number(lr.letter_number));
+        lettersBySub.set(lr.submission_id, list);
+      }
+    }
+
+    const enrichedRows = (rows || []).map((r: any) => ({
+      ...r,
+      letter_numbers: lettersBySub.get(r.submission_id) || []
+    }));
+
     return res.status(200).json({
       success: true,
-      submissions: rows,
+      submissions: enrichedRows,
       pagination: {
         total,
         page,
@@ -247,7 +274,6 @@ export async function getSubmissions(req: AuthenticatedRequest, res: Response) {
         totalPages: Math.ceil(total / limit)
       }
     });
-
   } catch (err: any) {
     console.error('[getSubmissions Error]:', err);
     return res.status(500).json({ success: false, message: 'Failed to retrieve submissions' });
@@ -259,8 +285,13 @@ export async function getSubmissionDetail(req: AuthenticatedRequest, res: Respon
     const { id } = req.params;
 
     const [subs]: any = await pool.query(
-      'SELECT * FROM submissions WHERE submission_id = ? OR original_submission_id = ? ORDER BY id DESC',
-      [id, id]
+      `SELECT s.*, c.title AS campaign_title, c.slug AS campaign_slug,
+              c.target_authority_name, c.target_authority_email
+       FROM submissions s
+       LEFT JOIN campaigns c ON c.id = s.campaign_id
+       WHERE s.submission_id = ?
+       ORDER BY s.id DESC`,
+      [id]
     );
     if (subs.length === 0) {
       return res.status(404).json({ success: false, message: 'Submission not found' });
@@ -268,7 +299,6 @@ export async function getSubmissionDetail(req: AuthenticatedRequest, res: Respon
     const sub = subs[0];
     const actualSubId = sub.submission_id;
 
-    // Fetch signature
     const [sigs]: any = await pool.query('SELECT * FROM signatures WHERE submission_id = ? LIMIT 1', [actualSubId]);
     let signatureUrl = '';
     if (sigs.length > 0) {
@@ -277,19 +307,16 @@ export async function getSubmissionDetail(req: AuthenticatedRequest, res: Respon
       signatureUrl = `/uploads/${relPath}`;
     }
 
-    // Fetch objection letters (Both Letter 1 and Letter 2)
     const [letters]: any = await pool.query(
       'SELECT id, letter_number, template_version, letter_title, final_html, created_at FROM objection_letters WHERE submission_id = ? ORDER BY letter_number ASC',
       [actualSubId]
     );
 
-    // Fetch status history
     const [history]: any = await pool.query(
       'SELECT * FROM submission_status_history WHERE submission_id = ? ORDER BY id ASC',
       [actualSubId]
     );
 
-    // Fetch internal admin notes
     const [notes]: any = await pool.query(
       'SELECT * FROM admin_notes WHERE submission_id = ? ORDER BY id DESC',
       [actualSubId]
@@ -308,6 +335,10 @@ export async function getSubmissionDetail(req: AuthenticatedRequest, res: Respon
       success: true,
       submission: {
         id: sub.id,
+        campaignId: sub.campaign_id,
+        campaignTitle: sub.campaign_title || 'Objection Submission',
+        campaignSlug: sub.campaign_slug || '',
+        targetAuthorityName: sub.target_authority_name || '',
         submissionId: sub.submission_id,
         fullName: sub.full_name,
         relationship: sub.relationship,
@@ -319,6 +350,7 @@ export async function getSubmissionDetail(req: AuthenticatedRequest, res: Respon
         phone: sub.phone,
         place: sub.place,
         submissionDate: sub.submission_date,
+        customData: sub.custom_data ? JSON.parse(sub.custom_data) : {},
         status: sub.status,
         submittedAt: sub.created_at,
         accessToken: sub.access_token,
@@ -338,7 +370,6 @@ export async function getSubmissionDetail(req: AuthenticatedRequest, res: Respon
       statusHistory: history,
       notes
     });
-
   } catch (err: any) {
     console.error('[getSubmissionDetail Error]:', err);
     return res.status(500).json({ success: false, message: 'Server error retrieving submission detail' });
@@ -364,10 +395,11 @@ export async function updateSubmissionStatus(req: AuthenticatedRequest, res: Res
 
     await pool.query('UPDATE submissions SET status = ? WHERE submission_id = ?', [status, id]);
 
-    await pool.query(`
-      INSERT INTO submission_status_history (submission_id, old_status, new_status, changed_by, remarks)
-      VALUES (?, ?, ?, ?, ?)
-    `, [id, oldStatus, status, req.admin?.username || 'Admin', remarks || null]);
+    await pool.query(
+      `INSERT INTO submission_status_history (submission_id, old_status, new_status, changed_by, remarks)
+       VALUES (?, ?, ?, ?, ?)`,
+      [id, oldStatus, status, req.admin?.username || 'Admin', remarks || null]
+    );
 
     await logAudit({
       adminUsername: req.admin?.username,
@@ -384,7 +416,6 @@ export async function updateSubmissionStatus(req: AuthenticatedRequest, res: Res
       oldStatus,
       newStatus: status
     });
-
   } catch (err: any) {
     console.error('[updateSubmissionStatus Error]:', err);
     return res.status(500).json({ success: false, message: 'Failed to update status' });
@@ -400,10 +431,11 @@ export async function addAdminNote(req: AuthenticatedRequest, res: Response) {
       return res.status(400).json({ success: false, message: 'Note content cannot be empty' });
     }
 
-    await pool.query(`
-      INSERT INTO admin_notes (submission_id, admin_name, note)
-      VALUES (?, ?, ?)
-    `, [id, req.admin?.username || 'Admin', note.trim()]);
+    await pool.query(
+      `INSERT INTO admin_notes (submission_id, admin_name, note)
+       VALUES (?, ?, ?)`,
+      [id, req.admin?.username || 'Admin', note.trim()]
+    );
 
     await logAudit({
       adminUsername: req.admin?.username,
@@ -418,7 +450,6 @@ export async function addAdminNote(req: AuthenticatedRequest, res: Response) {
       success: true,
       message: 'Note added successfully'
     });
-
   } catch (err: any) {
     console.error('[addAdminNote Error]:', err);
     return res.status(500).json({ success: false, message: 'Failed to save admin note' });
@@ -429,37 +460,44 @@ export async function exportSubmissionsCsv(req: AuthenticatedRequest, res: Respo
   try {
     const island = req.query.island as string;
     const status = req.query.status as string;
+    const campaignId = req.query.campaignId as string;
 
     const conditions: string[] = [];
     const params: any[] = [];
 
+    if (campaignId && campaignId !== 'All') {
+      conditions.push('s.campaign_id = ?');
+      params.push(parseInt(campaignId, 10));
+    }
     if (island && island !== 'All') {
-      conditions.push('island = ?');
+      conditions.push('s.island = ?');
       params.push(island);
     }
     if (status && status !== 'All') {
-      conditions.push('status = ?');
+      conditions.push('s.status = ?');
       params.push(status);
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
-    const [rows]: any = await pool.query(`
-      SELECT submission_id, full_name, relationship, parent_spouse_name, house_name,
-             island, pin_code, email, phone, place, submission_date, status, created_at
-      FROM submissions
-      ${whereClause}
-      ORDER BY id ASC
-    `, params);
+    const [rows]: any = await pool.query(
+      `SELECT s.submission_id, c.title AS campaign_title, s.full_name, s.relationship, s.parent_spouse_name,
+              s.house_name, s.island, s.pin_code, s.email, s.phone, s.place, s.submission_date, s.status, s.created_at
+       FROM submissions s
+       LEFT JOIN campaigns c ON c.id = s.campaign_id
+       ${whereClause}
+       ORDER BY s.id ASC`,
+      params
+    );
 
-    // CSV header
     const headers = [
       'Submission ID',
+      'Objection Topic',
       'Full Name',
       'Relationship',
       'Parent/Spouse Name',
-      'House Name',
-      'Island',
+      'House/Address',
+      'Island/City',
       'PIN Code',
       'Email',
       'Phone',
@@ -476,6 +514,7 @@ export async function exportSubmissionsCsv(req: AuthenticatedRequest, res: Respo
       const timeStr = createdDate.toTimeString().split(' ')[0];
       const values = [
         r.submission_id,
+        r.campaign_title || 'TCP Rules 2026',
         r.full_name,
         r.relationship,
         r.parent_spouse_name,
@@ -502,9 +541,8 @@ export async function exportSubmissionsCsv(req: AuthenticatedRequest, res: Respo
     });
 
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="Lakshadweep_Objections_Export_${Date.now()}.csv"`);
+    res.setHeader('Content-Disposition', `attachment; filename="Objections_Export_${Date.now()}.csv"`);
     return res.send(csvContent);
-
   } catch (err: any) {
     console.error('[exportSubmissionsCsv Error]:', err);
     return res.status(500).json({ success: false, message: 'Failed to generate CSV export' });
@@ -513,8 +551,8 @@ export async function exportSubmissionsCsv(req: AuthenticatedRequest, res: Respo
 
 export async function getAuditLogs(req: AuthenticatedRequest, res: Response) {
   try {
-    const page = parseInt(req.query.page as string || '1', 10);
-    const limit = parseInt(req.query.limit as string || '30', 10);
+    const page = parseInt((req.query.page as string) || '1', 10);
+    const limit = parseInt((req.query.limit as string) || '30', 10);
     const offset = (page - 1) * limit;
 
     const [[{ total }]]: any = await pool.query('SELECT COUNT(*) AS total FROM audit_logs');
@@ -533,7 +571,6 @@ export async function getAuditLogs(req: AuthenticatedRequest, res: Response) {
         totalPages: Math.ceil(total / limit)
       }
     });
-
   } catch (err: any) {
     return res.status(500).json({ success: false, message: 'Failed to retrieve audit logs' });
   }
@@ -560,6 +597,14 @@ export async function updateAppSetting(req: AuthenticatedRequest, res: Response)
       await pool.query(
         'INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?)',
         [key, String(value)]
+      );
+    }
+
+    // Keep Campaign #1 synced if registration_open is modified directly
+    if (key === 'registration_open') {
+      await pool.query(
+        "UPDATE campaigns SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE slug = 'lakshadweep-tcp-2026'",
+        [String(value) === 'true' ? 'open' : 'closed']
       );
     }
 
@@ -612,8 +657,8 @@ export async function updateSubmission(req: AuthenticatedRequest, res: Response)
     const updatedDate = submissionDate !== undefined ? String(submissionDate).trim() : current.submission_date;
     const updatedStatus = status !== undefined ? String(status).trim() : current.status;
 
-    await pool.query(`
-      UPDATE submissions SET
+    await pool.query(
+      `UPDATE submissions SET
         full_name = ?,
         relationship = ?,
         parent_spouse_name = ?,
@@ -625,26 +670,30 @@ export async function updateSubmission(req: AuthenticatedRequest, res: Response)
         place = ?,
         submission_date = ?,
         status = ?,
-        updated_at = NOW()
-      WHERE submission_id = ?
-    `, [
-      updatedFullName,
-      updatedRelationship,
-      updatedParentSpouse,
-      updatedHouseName,
-      updatedIsland,
-      updatedPinCode,
-      updatedEmail,
-      updatedPhone,
-      updatedPlace,
-      updatedDate,
-      updatedStatus,
-      id
-    ]);
+        updated_at = CURRENT_TIMESTAMP
+      WHERE submission_id = ?`,
+      [
+        updatedFullName,
+        updatedRelationship,
+        updatedParentSpouse,
+        updatedHouseName,
+        updatedIsland,
+        updatedPinCode,
+        updatedEmail,
+        updatedPhone,
+        updatedPlace,
+        updatedDate,
+        updatedStatus,
+        id
+      ]
+    );
 
-    // Re-render objection letters final_html if text changed
+    // Re-render only against the exact campaign + template_version originally submitted (preserves immutability)
     try {
-      const [templates]: any = await pool.query('SELECT * FROM letter_templates WHERE is_active = TRUE ORDER BY letter_number ASC');
+      const [existingLetters]: any = await pool.query(
+        'SELECT letter_number, template_version, campaign_letter_id FROM objection_letters WHERE submission_id = ?',
+        [id]
+      );
       const [signatures]: any = await pool.query('SELECT * FROM signatures WHERE submission_id = ? LIMIT 1', [id]);
       let sigHtml = '';
       if (signatures.length > 0 && signatures[0].file_path && fs.existsSync(signatures[0].file_path)) {
@@ -653,26 +702,48 @@ export async function updateSubmission(req: AuthenticatedRequest, res: Response)
         sigHtml = `<img src="${base64Data}" alt="" style="max-height: 55px; max-width: 180px; object-fit: contain; vertical-align: middle;" />`;
       }
 
+      const customData = current.custom_data ? JSON.parse(current.custom_data) : {};
       const replacementData = {
         fullName: updatedFullName,
-        relationship: updatedRelationship,
-        parentSpouseName: updatedParentSpouse,
-        houseName: updatedHouseName,
-        island: updatedIsland,
-        pinCode: updatedPinCode,
+        relationship: updatedRelationship || '',
+        parentSpouseName: updatedParentSpouse || '',
+        houseName: updatedHouseName || '',
+        island: updatedIsland || '',
+        address: customData.address || updatedHouseName || '',
+        city: customData.city || updatedIsland || '',
+        state: customData.state || '',
+        pinCode: updatedPinCode || '',
         email: updatedEmail || 'Nil',
         phone: updatedPhone,
         place: updatedPlace,
         date: updatedDate,
-        signatureHtml: sigHtml
+        signatureHtml: sigHtml,
+        customRemarks: customData.customRemarks || '',
+        customFields: customData
       };
 
-      for (const tmpl of templates) {
-        const finalHtml = replacePlaceholders(tmpl.content_html, replacementData);
-        await pool.query(
-          'UPDATE objection_letters SET final_html = ? WHERE submission_id = ? AND letter_number = ?',
-          [finalHtml, id, tmpl.letter_number]
-        );
+      for (const objLetter of existingLetters || []) {
+        let tmpls: any[] = [];
+        if (objLetter.campaign_letter_id) {
+          const [rows]: any = await pool.query(
+            'SELECT content_html FROM letter_templates WHERE campaign_letter_id = ? AND version = ? LIMIT 1',
+            [objLetter.campaign_letter_id, objLetter.template_version]
+          );
+          tmpls = rows;
+        } else {
+          const [rows]: any = await pool.query(
+            'SELECT content_html FROM letter_templates WHERE campaign_id = ? AND letter_number = ? AND version = ? LIMIT 1',
+            [current.campaign_id, objLetter.letter_number, objLetter.template_version]
+          );
+          tmpls = rows;
+        }
+        if (tmpls && tmpls.length > 0) {
+          const finalHtml = replacePlaceholders(tmpls[0].content_html, replacementData);
+          await pool.query(
+            'UPDATE objection_letters SET final_html = ? WHERE submission_id = ? AND letter_number = ?',
+            [finalHtml, id, objLetter.letter_number]
+          );
+        }
       }
     } catch (tmplErr) {
       console.warn('[updateSubmission] Re-render warning:', tmplErr);
@@ -691,7 +762,6 @@ export async function updateSubmission(req: AuthenticatedRequest, res: Response)
       success: true,
       message: `Submission ${id} updated successfully`
     });
-
   } catch (err: any) {
     console.error('[updateSubmission Error]:', err);
     return res.status(500).json({ success: false, message: err.message || 'Failed to update submission' });
@@ -708,7 +778,6 @@ export async function deleteSubmission(req: AuthenticatedRequest, res: Response)
     }
     const sub = subs[0];
 
-    // Delete signature file from disk if present
     try {
       const [sigs]: any = await pool.query('SELECT file_path FROM signatures WHERE submission_id = ?', [id]);
       for (const sig of sigs) {
@@ -720,7 +789,6 @@ export async function deleteSubmission(req: AuthenticatedRequest, res: Response)
       console.warn('[deleteSubmission] File cleanup warning:', fErr);
     }
 
-    // Explicitly delete from all related child tables
     await pool.query('DELETE FROM signatures WHERE submission_id = ?', [id]);
     await pool.query('DELETE FROM objection_letters WHERE submission_id = ?', [id]);
     await pool.query('DELETE FROM submission_status_history WHERE submission_id = ?', [id]);
@@ -740,7 +808,6 @@ export async function deleteSubmission(req: AuthenticatedRequest, res: Response)
       success: true,
       message: `Submission ${id} has been permanently deleted from database.`
     });
-
   } catch (err: any) {
     console.error('[deleteSubmission Error]:', err);
     return res.status(500).json({ success: false, message: err.message || 'Failed to delete submission' });

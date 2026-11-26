@@ -7,20 +7,20 @@ import {
   History,
   LogOut,
   ExternalLink,
-  Shield,
-  Download
+  Download,
+  Layers
 } from 'lucide-react';
-import { adminLogout, getExportCsvUrl, getPublicSettings } from '../services/api';
+import { adminLogout, getExportCsvUrl, getAdminCampaigns } from '../services/api';
 
 export const AdminLayout: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
-  const [isRegOpen, setIsRegOpen] = useState<boolean>(true);
+  const [openCampaignCount, setOpenCampaignCount] = useState<number>(0);
 
   useEffect(() => {
-    getPublicSettings()
-      .then(settings => {
-        setIsRegOpen(settings.registration_open !== 'false');
+    getAdminCampaigns()
+      .then(list => {
+        setOpenCampaignCount(list.filter(c => c.status === 'open' && (c.enabledLetterCount || 0) > 0).length);
       })
       .catch(() => {});
   }, [location.pathname]);
@@ -32,14 +32,14 @@ export const AdminLayout: React.FC = () => {
 
   const navItems = [
     { name: 'Dashboard', path: '/admin', icon: LayoutDashboard },
+    { name: 'Objections & Letters', path: '/admin/campaigns', icon: Layers },
     { name: 'Submissions', path: '/admin/submissions', icon: FileSpreadsheet },
-    { name: 'Letter Templates', path: '/admin/templates', icon: FileText },
+    { name: 'Template Versions', path: '/admin/templates', icon: FileText },
     { name: 'Audit Logs', path: '/admin/audit-logs', icon: History }
   ];
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
-      {/* Admin Subheader Bar */}
       <div className="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-xs">
         <div className="container mx-auto px-4 flex flex-wrap justify-between items-center py-2.5 gap-3">
           <div className="flex items-center space-x-2">
@@ -52,14 +52,13 @@ export const AdminLayout: React.FC = () => {
             </span>
             <span
               className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full flex items-center gap-1.5 ${
-                isRegOpen
+                openCampaignCount > 0
                   ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                  : 'bg-red-100 text-red-800 border border-red-300'
+                  : 'bg-slate-100 text-slate-700 border border-slate-300'
               }`}
-              title={isRegOpen ? 'Public submissions are OPEN' : 'Public submissions are CLOSED'}
             >
-              <span className={`w-1.5 h-1.5 rounded-full ${isRegOpen ? 'bg-emerald-600 animate-pulse' : 'bg-red-600'}`} />
-              <span>{isRegOpen ? 'Reg: OPEN' : 'Reg: CLOSED'}</span>
+              <span className={`w-1.5 h-1.5 rounded-full ${openCampaignCount > 0 ? 'bg-emerald-600 animate-pulse' : 'bg-slate-500'}`} />
+              <span>{openCampaignCount} Open {openCampaignCount === 1 ? 'Topic' : 'Topics'}</span>
             </span>
             <span className="text-xs text-slate-500 hidden sm:inline">
               Lakshadweep Students Association Central Committee
@@ -95,7 +94,6 @@ export const AdminLayout: React.FC = () => {
           </div>
         </div>
 
-        {/* Tab Navigation */}
         <div className="container mx-auto px-4 flex space-x-1 sm:space-x-4 overflow-x-auto">
           {navItems.map(item => {
             const Icon = item.icon;
@@ -118,7 +116,6 @@ export const AdminLayout: React.FC = () => {
         </div>
       </div>
 
-      {/* Main Admin View Container */}
       <main className="flex-1 container mx-auto px-4 py-6">
         <Outlet />
       </main>

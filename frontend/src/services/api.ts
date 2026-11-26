@@ -1,4 +1,13 @@
-import { ApplicantFormData, SubmissionResult, SubmissionDetailData, DashboardStats, SubmissionListItem, LetterTemplateItem, AuditLogItem } from '../types';
+import {
+  ApplicantFormData,
+  SubmissionResult,
+  SubmissionDetailData,
+  DashboardStats,
+  SubmissionListItem,
+  LetterTemplateItem,
+  AuditLogItem,
+  CampaignItem
+} from '../types';
 
 function getApiBase(): string {
   const envUrl = (import.meta as any).env?.VITE_API_URL;
@@ -45,21 +54,43 @@ export function getAuthHeaders(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-// Public API
+// Public Campaigns API
+export async function getPublicCampaigns(): Promise<CampaignItem[]> {
+  const res = await fetch(`${API_BASE}/campaigns`);
+  const data = await parseJson<any>(res);
+  return data.campaigns || [];
+}
+
+export async function getPublicCampaignBySlug(slug: string): Promise<CampaignItem> {
+  const res = await fetch(`${API_BASE}/campaigns/${encodeURIComponent(slug)}`);
+  const data = await parseJson<any>(res);
+  return data.campaign;
+}
+
+// Public Submissions API
 export async function submitObjections(data: ApplicantFormData): Promise<SubmissionResult> {
   const formData = new FormData();
+  if (data.campaignSlug) formData.append('campaignSlug', data.campaignSlug);
   formData.append('fullName', data.fullName);
-  formData.append('relationship', data.relationship);
-  formData.append('parentSpouseName', data.parentSpouseName);
-  formData.append('houseName', data.houseName);
-  formData.append('island', data.island);
-  formData.append('pinCode', data.pinCode);
+  if (data.relationship) formData.append('relationship', data.relationship);
+  if (data.parentSpouseName) formData.append('parentSpouseName', data.parentSpouseName);
+  if (data.houseName) formData.append('houseName', data.houseName);
+  if (data.island) formData.append('island', data.island);
+  if (data.address) formData.append('address', data.address);
+  if (data.city) formData.append('city', data.city);
+  if (data.state) formData.append('state', data.state);
+  if (data.pinCode) formData.append('pinCode', data.pinCode);
   formData.append('email', data.email);
   formData.append('phone', data.phone);
   formData.append('place', data.place);
   formData.append('date', data.date);
   formData.append('signatureType', data.signatureType);
 
+  if (data.customRemarks) formData.append('customRemarks', data.customRemarks);
+  if (data.customFields) formData.append('customFields', JSON.stringify(data.customFields));
+  if (data.selectedLetterNumbers && data.selectedLetterNumbers.length > 0) {
+    formData.append('selectedLetterNumbers', JSON.stringify(data.selectedLetterNumbers));
+  }
   if (data.idempotencyKey) {
     formData.append('idempotencyKey', data.idempotencyKey);
   }
@@ -90,7 +121,8 @@ export async function getPublicSettings(): Promise<Record<string, string>> {
 
 export async function checkApplicantDuplicate(
   phone: string,
-  email?: string
+  email?: string,
+  campaignSlug?: string
 ): Promise<{ exists: boolean; field?: 'phone' | 'email'; message?: string; submissionId?: string }> {
   try {
     const cleanPhone = phone.replace(/\D/g, '').trim();
@@ -101,6 +133,7 @@ export async function checkApplicantDuplicate(
     const params = new URLSearchParams();
     if (cleanPhone) params.append('phone', cleanPhone);
     if (cleanEmail) params.append('email', cleanEmail);
+    if (campaignSlug) params.append('campaignSlug', campaignSlug);
 
     const res = await fetch(`${API_BASE}/submissions/check-duplicate?${params.toString()}`);
     const data = await parseJson<any>(res);
@@ -125,7 +158,7 @@ export async function getSubmission(id: string, token?: string) {
   return parseJson<any>(res);
 }
 
-// Admin API
+// Admin Auth
 export async function adminLogin(username: string, password: string) {
   const res = await fetch(`${API_BASE}/admin/login`, {
     method: 'POST',
@@ -151,8 +184,99 @@ export async function adminLogout() {
   }
 }
 
-export async function getDashboardStats(): Promise<DashboardStats> {
-  const res = await fetch(`${API_BASE}/admin/dashboard-stats`, {
+// Admin Campaigns & Per-Letter Toggles API
+export async function getAdminCampaigns(): Promise<CampaignItem[]> {
+  const res = await fetch(`${API_BASE}/admin/campaigns`, {
+    headers: { ...getAuthHeaders() }
+  });
+  const data = await parseJson<any>(res);
+  return data.campaigns || [];
+}
+
+export async function createCampaign(payload: any) {
+  const res = await fetch(`${API_BASE}/admin/campaigns`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getAuthHeaders()
+    },
+    body: JSON.stringify(payload)
+  });
+  return parseJson<any>(res);
+}
+
+export async function updateCampaign(id: number, payload: any) {
+  const res = await fetch(`${API_BASE}/admin/campaigns/${id}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getAuthHeaders()
+    },
+    body: JSON.stringify(payload)
+  });
+  return parseJson<any>(res);
+}
+
+export async function updateCampaignStatus(id: number, status: 'draft' | 'open' | 'closed' | 'archived') {
+  const res = await fetch(`${API_BASE}/admin/campaigns/${id}/status`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getAuthHeaders()
+    },
+    body: JSON.stringify({ status })
+  });
+  return parseJson<any>(res);
+}
+
+export async function addCampaignLetter(campaignId: number, payload: any) {
+  const res = await fetch(`${API_BASE}/admin/campaigns/${campaignId}/letters`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getAuthHeaders()
+    },
+    body: JSON.stringify(payload)
+  });
+  return parseJson<any>(res);
+}
+
+export async function toggleCampaignLetter(letterId: number, isEnabled?: boolean) {
+  const res = await fetch(`${API_BASE}/admin/letters/${letterId}/toggle`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getAuthHeaders()
+    },
+    body: JSON.stringify(isEnabled !== undefined ? { isEnabled } : {})
+  });
+  return parseJson<any>(res);
+}
+
+export async function updateCampaignLetterMeta(letterId: number, payload: any) {
+  const res = await fetch(`${API_BASE}/admin/letters/${letterId}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getAuthHeaders()
+    },
+    body: JSON.stringify(payload)
+  });
+  return parseJson<any>(res);
+}
+
+export async function deleteCampaignLetter(letterId: number) {
+  const res = await fetch(`${API_BASE}/admin/letters/${letterId}`, {
+    method: 'DELETE',
+    headers: { ...getAuthHeaders() }
+  });
+  return parseJson<any>(res);
+}
+
+// Admin Dashboard & Submissions
+export async function getDashboardStats(campaignId?: number | string): Promise<DashboardStats> {
+  const query = campaignId && campaignId !== 'All' ? `?campaignId=${campaignId}` : '';
+  const res = await fetch(`${API_BASE}/admin/dashboard-stats${query}`, {
     headers: { ...getAuthHeaders() }
   });
   const data = await parseJson<any>(res);
@@ -165,6 +289,7 @@ export async function getSubmissionsList(params: {
   search?: string;
   island?: string;
   status?: string;
+  campaignId?: string;
   dateRange?: string;
   dateFrom?: string;
   dateTo?: string;
@@ -175,6 +300,7 @@ export async function getSubmissionsList(params: {
   if (params.search) query.set('search', params.search);
   if (params.island) query.set('island', params.island);
   if (params.status) query.set('status', params.status);
+  if (params.campaignId) query.set('campaignId', params.campaignId);
   if (params.dateRange) query.set('dateRange', params.dateRange);
   if (params.dateFrom) query.set('dateFrom', params.dateFrom);
   if (params.dateTo) query.set('dateTo', params.dateTo);
@@ -236,17 +362,22 @@ export async function deleteSubmission(id: string) {
   return parseJson<any>(res);
 }
 
-export function getExportCsvUrl(island?: string, status?: string): string {
+export function getExportCsvUrl(island?: string, status?: string, campaignId?: string): string {
   const query = new URLSearchParams();
   if (island && island !== 'All') query.set('island', island);
   if (status && status !== 'All') query.set('status', status);
+  if (campaignId && campaignId !== 'All') query.set('campaignId', campaignId);
   const token = getAdminToken();
   if (token) query.set('admin_token', token);
   return `${API_BASE}/admin/export?${query.toString()}`;
 }
 
-export async function getTemplates(): Promise<LetterTemplateItem[]> {
-  const res = await fetch(`${API_BASE}/templates`, {
+export async function getTemplates(campaignId?: number, campaignLetterId?: number): Promise<LetterTemplateItem[]> {
+  const query = new URLSearchParams();
+  if (campaignId) query.set('campaignId', String(campaignId));
+  if (campaignLetterId) query.set('campaignLetterId', String(campaignLetterId));
+  const qs = query.toString() ? `?${query.toString()}` : '';
+  const res = await fetch(`${API_BASE}/templates${qs}`, {
     headers: { ...getAuthHeaders() }
   });
   const data = await parseJson<any>(res);
@@ -261,24 +392,41 @@ export async function getTemplateById(id: number | string): Promise<LetterTempla
   return data.template;
 }
 
-export async function previewTemplate(contentHtml: string) {
+export async function previewTemplate(payload: string | {
+  contentHtml?: string;
+  bodyHtml?: string;
+  title?: string;
+  toBlock?: string;
+  subject?: string;
+  reference?: string;
+  copyTo?: string[] | string;
+  autoWrapper?: boolean;
+  allowCustomRemarks?: boolean;
+}) {
+  const body = typeof payload === 'string' ? { contentHtml: payload } : payload;
   const res = await fetch(`${API_BASE}/templates/preview`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ contentHtml })
+    body: JSON.stringify(body)
   });
   const data = await parseJson<any>(res);
   return data.previewHtml;
 }
 
 export async function createTemplateVersion(payload: {
-  letterNumber: number;
+  campaignId?: number;
+  campaignLetterId?: number;
+  letterNumber?: number;
   title: string;
   version: string;
   subject?: string;
   reference?: string;
+  toBlock?: string;
   copyTo?: string[] | string;
-  contentHtml: string;
+  bodyHtml?: string;
+  contentHtml?: string;
+  editorMode?: 'rich_text' | 'raw_html';
+  autoWrapper?: boolean;
   activateImmediately?: boolean;
 }) {
   const res = await fetch(`${API_BASE}/templates`, {

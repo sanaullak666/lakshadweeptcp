@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { ShieldCheck, FileText, Search, Lock, UserCheck } from 'lucide-react';
+import { FileText, Search, Lock, UserCheck } from 'lucide-react';
 import { getAdminToken, clearAdminToken } from '../services/api';
 
 export const Navbar: React.FC = () => {
@@ -9,7 +9,6 @@ export const Navbar: React.FC = () => {
 
   return (
     <header className="bg-gov-navy text-white shadow-md border-b-2 border-gov-gold">
-      {/* Main navigation */}
       <div className="container mx-auto px-4 py-3 flex flex-wrap justify-between items-center gap-3">
         <Link to="/" className="flex items-center space-x-3 group">
           <div className="flex items-center -space-x-2 shrink-0">
@@ -27,30 +26,29 @@ export const Navbar: React.FC = () => {
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-base sm:text-lg font-bold tracking-tight text-white group-hover:text-sky-200 transition-colors">
-                Lakshadweep Town & Country Planning
+                Public Objections Portal
               </h1>
               <span className="hidden md:inline-block px-2 py-0.5 text-[10px] font-bold bg-white/10 text-gov-gold rounded border border-gov-gold/30">
                 LSA Central Committee
               </span>
             </div>
             <p className="text-xs text-sky-200/90 font-medium">
-              Public Objections & Suggestions Portal (Rules 2026)
+              Dedicated Platform for Statutory Objections &amp; Public Consultations
             </p>
           </div>
         </Link>
 
-        {/* Action navigation */}
         <nav className="flex items-center space-x-2 sm:space-x-3">
           <Link
-            to="/submit"
+            to="/"
             className={`px-3 py-1.5 rounded text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-colors ${
-              location.pathname === '/submit'
+              location.pathname === '/' || location.pathname.startsWith('/submit')
                 ? 'bg-gov-gold text-slate-950 shadow'
                 : 'bg-white/10 hover:bg-white/20 text-white'
             }`}
           >
             <FileText className="w-4 h-4" />
-            <span>Submit Objections</span>
+            <span>Active Objections</span>
           </Link>
 
           <Link

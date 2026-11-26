@@ -13,6 +13,16 @@ import {
   getAuditLogs,
   updateAppSetting
 } from '../controllers/adminController';
+import {
+  getAdminCampaigns,
+  createCampaign,
+  updateCampaign,
+  updateCampaignStatus,
+  addCampaignLetter,
+  toggleCampaignLetter,
+  updateCampaignLetterMeta,
+  deleteCampaignLetter
+} from '../controllers/campaignController';
 import { authenticateAdmin } from '../middleware/auth';
 import { adminLoginLimiter } from '../middleware/rateLimiter';
 import { validateAdminLogin } from '../middleware/validator';
@@ -25,6 +35,16 @@ router.post('/logout', authenticateAdmin, adminLogout);
 
 // Dashboard
 router.get('/dashboard-stats', authenticateAdmin, getDashboardStats);
+
+// Campaigns / Objection Topics & Per-Letter Toggles
+router.get('/campaigns', authenticateAdmin, getAdminCampaigns);
+router.post('/campaigns', authenticateAdmin, createCampaign);
+router.put('/campaigns/:id', authenticateAdmin, updateCampaign);
+router.patch('/campaigns/:id/status', authenticateAdmin, updateCampaignStatus);
+router.post('/campaigns/:id/letters', authenticateAdmin, addCampaignLetter);
+router.patch('/letters/:letterId/toggle', authenticateAdmin, toggleCampaignLetter);
+router.put('/letters/:letterId', authenticateAdmin, updateCampaignLetterMeta);
+router.delete('/letters/:letterId', authenticateAdmin, deleteCampaignLetter);
 
 // Submissions management
 router.get('/submissions', authenticateAdmin, getSubmissions);

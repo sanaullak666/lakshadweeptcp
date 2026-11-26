@@ -377,7 +377,8 @@ export const pool: UniversalPool = {
 
     // Special Case 3: Submission / Unique Detail Lookup by ID, Token, Phone, Email
     const isSingleLookup =
-      /WHERE.*(submission_id|access_token|LOWER\(TRIM\(email\)\)|phone|idempotency_key)\s*=/i.test(sql);
+      /WHERE.*(submission_id|access_token|LOWER\(TRIM\(email\)\)|phone|idempotency_key)\s*=/i.test(sql) &&
+      !/LIMIT\s+\d+/i.test(sql.replace(/LIMIT\s+1\b/i, ''));
 
     if (isSingleLookup && tidbPool) {
       // Check active target first

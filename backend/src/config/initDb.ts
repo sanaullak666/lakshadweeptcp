@@ -2,6 +2,27 @@ import bcrypt from 'bcryptjs';
 import pool from './database';
 import { OBJECTION_1_TEMPLATE, OBJECTION_2_TEMPLATE, OBJECTION_3_TEMPLATE } from '../templates/defaultTemplates';
 
+async function safeAlter(connection: any, sql: string) {
+  try {
+    await connection.query(sql);
+  } catch (err: any) {
+    const msg = String(err?.message || '').toLowerCase();
+    const code = String(err?.code || '');
+    // Ignore duplicate column / already exists / constraint already dropped errors
+    if (
+      code === '42701' ||
+      code === 'ER_DUP_FIELDNAME' ||
+      code === 'ER_DUP_KEYNAME' ||
+      msg.includes('already exists') ||
+      msg.includes('duplicate column') ||
+      msg.includes('does not exist')
+    ) {
+      return;
+    }
+    throw err;
+  }
+}
+
 export async function initializeDatabase() {
   const isPostgres =
     Boolean(process.env.DATABASE_URL) ||
@@ -14,7 +35,6 @@ export async function initializeDatabase() {
     console.log(`[Database] Initializing schema (${isPostgres ? 'PostgreSQL/Supabase' : 'MySQL'})...`);
 
     if (isPostgres) {
-      // PostgreSQL / Supabase Schema
       await connection.query(`
         CREATE TABLE IF NOT EXISTS admins (
           id SERIAL PRIMARY KEY,
@@ -28,20 +48,62 @@ export async function initializeDatabase() {
           updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
         );
 
+        CREATE TABLE IF NOT EXISTS campaigns (
+          id SERIAL PRIMARY KEY,
+          slug VARCHAR(120) NOT NULL UNIQUE,
+          title VARCHAR(255) NOT NULL,
+          short_description TEXT NULL,
+          category VARCHAR(100) DEFAULT 'General',
+          statutory_notice TEXT NULL,
+          target_authority_name VARCHAR(255) NULL,
+          target_authority_email VARCHAR(255) NULL,
+          email_subject_template VARCHAR(255) NULL,
+          id_prefix VARCHAR(20) DEFAULT 'OBJ',
+          status VARCHAR(20) DEFAULT 'draft',
+          letter_selection_mode VARCHAR(30) DEFAULT 'all_enabled',
+          duplicate_policy VARCHAR(30) DEFAULT 'one_per_phone',
+          form_preset VARCHAR(50) DEFAULT 'general_citizen',
+          form_schema TEXT NULL,
+          allow_manual_date_edit BOOLEAN DEFAULT TRUE,
+          allow_custom_remarks BOOLEAN DEFAULT FALSE,
+          closes_at TIMESTAMPTZ NULL,
+          created_by VARCHAR(100) DEFAULT 'system',
+          created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_campaigns_status ON campaigns(status);
+        CREATE INDEX IF NOT EXISTS idx_campaigns_slug ON campaigns(slug);
+
+        CREATE TABLE IF NOT EXISTS campaign_letters (
+          id SERIAL PRIMARY KEY,
+          campaign_id INT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+          letter_number INT NOT NULL,
+          title VARCHAR(255) NOT NULL,
+          badge_label VARCHAR(100) NULL,
+          target_email_override VARCHAR(255) NULL,
+          is_enabled BOOLEAN DEFAULT TRUE,
+          sort_order INT DEFAULT 0,
+          created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_campaign_letters_camp ON campaign_letters(campaign_id, is_enabled);
+
         CREATE TABLE IF NOT EXISTS submissions (
           id SERIAL PRIMARY KEY,
+          campaign_id INT NULL REFERENCES campaigns(id) ON DELETE SET NULL,
           submission_id VARCHAR(50) NOT NULL UNIQUE,
           access_token VARCHAR(64) NOT NULL,
           full_name VARCHAR(255) NOT NULL,
-          relationship VARCHAR(50) NOT NULL,
-          parent_spouse_name VARCHAR(255) NOT NULL,
-          house_name VARCHAR(255) NOT NULL,
-          island VARCHAR(100) NOT NULL,
-          pin_code VARCHAR(20) NOT NULL,
+          relationship VARCHAR(50) NULL,
+          parent_spouse_name VARCHAR(255) NULL,
+          house_name VARCHAR(255) NULL,
+          island VARCHAR(100) NULL,
+          pin_code VARCHAR(20) NULL,
           email VARCHAR(255) NULL,
           phone VARCHAR(30) NOT NULL,
           place VARCHAR(100) NOT NULL,
           submission_date VARCHAR(50) NOT NULL,
+          custom_data TEXT NULL,
           status VARCHAR(50) DEFAULT 'Submitted',
           idempotency_key VARCHAR(100) UNIQUE NULL,
           ip_address VARCHAR(50) NULL,
@@ -69,13 +131,19 @@ export async function initializeDatabase() {
 
         CREATE TABLE IF NOT EXISTS letter_templates (
           id SERIAL PRIMARY KEY,
+          campaign_id INT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+          campaign_letter_id INT NULL REFERENCES campaign_letters(id) ON DELETE CASCADE,
           letter_number INT NOT NULL,
           title VARCHAR(255) NOT NULL,
           version VARCHAR(20) NOT NULL,
           subject TEXT NOT NULL,
           reference TEXT NOT NULL,
+          to_block TEXT NULL,
           copy_to TEXT NOT NULL,
+          body_html TEXT NULL,
           content_html TEXT NOT NULL,
+          editor_mode VARCHAR(20) DEFAULT 'raw_html',
+          auto_wrapper BOOLEAN DEFAULT FALSE,
           is_active BOOLEAN DEFAULT TRUE,
           created_by VARCHAR(100) DEFAULT 'system',
           created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
@@ -86,6 +154,8 @@ export async function initializeDatabase() {
         CREATE TABLE IF NOT EXISTS objection_letters (
           id SERIAL PRIMARY KEY,
           submission_id VARCHAR(50) NOT NULL REFERENCES submissions(submission_id) ON DELETE CASCADE,
+          campaign_id INT NULL,
+          campaign_letter_id INT NULL,
           letter_number INT NOT NULL,
           template_version VARCHAR(20) NOT NULL,
           letter_title VARCHAR(255) NOT NULL,
@@ -136,8 +206,29 @@ export async function initializeDatabase() {
           updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
         );
       `);
+
+      // Non-destructive column migrations for existing PostgreSQL tables
+      await safeAlter(connection, `ALTER TABLE submissions ADD COLUMN IF NOT EXISTS campaign_id INT NULL REFERENCES campaigns(id) ON DELETE SET NULL`);
+      await safeAlter(connection, `ALTER TABLE submissions ADD COLUMN IF NOT EXISTS custom_data TEXT NULL`);
+      await safeAlter(connection, `ALTER TABLE submissions ALTER COLUMN relationship DROP NOT NULL`);
+      await safeAlter(connection, `ALTER TABLE submissions ALTER COLUMN parent_spouse_name DROP NOT NULL`);
+      await safeAlter(connection, `ALTER TABLE submissions ALTER COLUMN house_name DROP NOT NULL`);
+      await safeAlter(connection, `ALTER TABLE submissions ALTER COLUMN island DROP NOT NULL`);
+      await safeAlter(connection, `ALTER TABLE submissions ALTER COLUMN pin_code DROP NOT NULL`);
+      await safeAlter(connection, `CREATE INDEX IF NOT EXISTS idx_submissions_campaign ON submissions(campaign_id)`);
+
+      await safeAlter(connection, `ALTER TABLE letter_templates ADD COLUMN IF NOT EXISTS campaign_id INT NULL REFERENCES campaigns(id) ON DELETE CASCADE`);
+      await safeAlter(connection, `ALTER TABLE letter_templates ADD COLUMN IF NOT EXISTS campaign_letter_id INT NULL REFERENCES campaign_letters(id) ON DELETE CASCADE`);
+      await safeAlter(connection, `ALTER TABLE letter_templates ADD COLUMN IF NOT EXISTS to_block TEXT NULL`);
+      await safeAlter(connection, `ALTER TABLE letter_templates ADD COLUMN IF NOT EXISTS body_html TEXT NULL`);
+      await safeAlter(connection, `ALTER TABLE letter_templates ADD COLUMN IF NOT EXISTS editor_mode VARCHAR(20) DEFAULT 'raw_html'`);
+      await safeAlter(connection, `ALTER TABLE letter_templates ADD COLUMN IF NOT EXISTS auto_wrapper BOOLEAN DEFAULT FALSE`);
+      await safeAlter(connection, `CREATE INDEX IF NOT EXISTS idx_tmpl_campaign_letter ON letter_templates(campaign_letter_id, is_active)`);
+
+      await safeAlter(connection, `ALTER TABLE objection_letters ADD COLUMN IF NOT EXISTS campaign_id INT NULL`);
+      await safeAlter(connection, `ALTER TABLE objection_letters ADD COLUMN IF NOT EXISTS campaign_letter_id INT NULL`);
     } else {
-      // MySQL Schema
+      // MySQL / TiDB Schema
       await connection.query(`
         CREATE TABLE IF NOT EXISTS admins (
           id INT AUTO_INCREMENT PRIMARY KEY,
@@ -153,20 +244,67 @@ export async function initializeDatabase() {
       `);
 
       await connection.query(`
+        CREATE TABLE IF NOT EXISTS campaigns (
+          id INT AUTO_INCREMENT PRIMARY KEY,
+          slug VARCHAR(120) NOT NULL UNIQUE,
+          title VARCHAR(255) NOT NULL,
+          short_description TEXT NULL,
+          category VARCHAR(100) DEFAULT 'General',
+          statutory_notice TEXT NULL,
+          target_authority_name VARCHAR(255) NULL,
+          target_authority_email VARCHAR(255) NULL,
+          email_subject_template VARCHAR(255) NULL,
+          id_prefix VARCHAR(20) DEFAULT 'OBJ',
+          status VARCHAR(20) DEFAULT 'draft',
+          letter_selection_mode VARCHAR(30) DEFAULT 'all_enabled',
+          duplicate_policy VARCHAR(30) DEFAULT 'one_per_phone',
+          form_preset VARCHAR(50) DEFAULT 'general_citizen',
+          form_schema TEXT NULL,
+          allow_manual_date_edit BOOLEAN DEFAULT TRUE,
+          allow_custom_remarks BOOLEAN DEFAULT FALSE,
+          closes_at TIMESTAMP NULL,
+          created_by VARCHAR(100) DEFAULT 'system',
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          INDEX idx_campaigns_status (status),
+          INDEX idx_campaigns_slug (slug)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+      `);
+
+      await connection.query(`
+        CREATE TABLE IF NOT EXISTS campaign_letters (
+          id INT AUTO_INCREMENT PRIMARY KEY,
+          campaign_id INT NOT NULL,
+          letter_number INT NOT NULL,
+          title VARCHAR(255) NOT NULL,
+          badge_label VARCHAR(100) NULL,
+          target_email_override VARCHAR(255) NULL,
+          is_enabled BOOLEAN DEFAULT TRUE,
+          sort_order INT DEFAULT 0,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE,
+          INDEX idx_campaign_letters_camp (campaign_id, is_enabled)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+      `);
+
+      await connection.query(`
         CREATE TABLE IF NOT EXISTS submissions (
           id INT AUTO_INCREMENT PRIMARY KEY,
+          campaign_id INT NULL,
           submission_id VARCHAR(50) NOT NULL UNIQUE,
           access_token VARCHAR(64) NOT NULL,
           full_name VARCHAR(255) NOT NULL,
-          relationship VARCHAR(50) NOT NULL,
-          parent_spouse_name VARCHAR(255) NOT NULL,
-          house_name VARCHAR(255) NOT NULL,
-          island VARCHAR(100) NOT NULL,
-          pin_code VARCHAR(20) NOT NULL,
-          email VARCHAR(255) NOT NULL,
+          relationship VARCHAR(50) NULL,
+          parent_spouse_name VARCHAR(255) NULL,
+          house_name VARCHAR(255) NULL,
+          island VARCHAR(100) NULL,
+          pin_code VARCHAR(20) NULL,
+          email VARCHAR(255) NULL,
           phone VARCHAR(30) NOT NULL,
           place VARCHAR(100) NOT NULL,
           submission_date VARCHAR(50) NOT NULL,
+          custom_data LONGTEXT NULL,
           status ENUM('Submitted', 'Under Review', 'Reviewed', 'Forwarded', 'Rejected') DEFAULT 'Submitted',
           idempotency_key VARCHAR(100) UNIQUE NULL,
           ip_address VARCHAR(50) NULL,
@@ -176,7 +314,8 @@ export async function initializeDatabase() {
           INDEX idx_submission_id (submission_id),
           INDEX idx_island (island),
           INDEX idx_status (status),
-          INDEX idx_created_at (created_at)
+          INDEX idx_created_at (created_at),
+          INDEX idx_submissions_campaign (campaign_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
       `);
 
@@ -196,18 +335,25 @@ export async function initializeDatabase() {
       await connection.query(`
         CREATE TABLE IF NOT EXISTS letter_templates (
           id INT AUTO_INCREMENT PRIMARY KEY,
+          campaign_id INT NULL,
+          campaign_letter_id INT NULL,
           letter_number INT NOT NULL,
           title VARCHAR(255) NOT NULL,
           version VARCHAR(20) NOT NULL,
           subject TEXT NOT NULL,
           reference TEXT NOT NULL,
+          to_block TEXT NULL,
           copy_to TEXT NOT NULL,
+          body_html LONGTEXT NULL,
           content_html LONGTEXT NOT NULL,
+          editor_mode VARCHAR(20) DEFAULT 'raw_html',
+          auto_wrapper BOOLEAN DEFAULT FALSE,
           is_active BOOLEAN DEFAULT TRUE,
           created_by VARCHAR(100) DEFAULT 'system',
           created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
           updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-          INDEX idx_letter_active (letter_number, is_active)
+          INDEX idx_letter_active (letter_number, is_active),
+          INDEX idx_tmpl_campaign_letter (campaign_letter_id, is_active)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
       `);
 
@@ -215,6 +361,8 @@ export async function initializeDatabase() {
         CREATE TABLE IF NOT EXISTS objection_letters (
           id INT AUTO_INCREMENT PRIMARY KEY,
           submission_id VARCHAR(50) NOT NULL,
+          campaign_id INT NULL,
+          campaign_letter_id INT NULL,
           letter_number INT NOT NULL,
           template_version VARCHAR(20) NOT NULL,
           letter_title VARCHAR(255) NOT NULL,
@@ -276,6 +424,26 @@ export async function initializeDatabase() {
           updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
       `);
+
+      // Safe column additions for existing MySQL/TiDB tables
+      await safeAlter(connection, `ALTER TABLE submissions ADD COLUMN campaign_id INT NULL`);
+      await safeAlter(connection, `ALTER TABLE submissions ADD COLUMN custom_data LONGTEXT NULL`);
+      await safeAlter(connection, `ALTER TABLE submissions MODIFY COLUMN relationship VARCHAR(50) NULL`);
+      await safeAlter(connection, `ALTER TABLE submissions MODIFY COLUMN parent_spouse_name VARCHAR(255) NULL`);
+      await safeAlter(connection, `ALTER TABLE submissions MODIFY COLUMN house_name VARCHAR(255) NULL`);
+      await safeAlter(connection, `ALTER TABLE submissions MODIFY COLUMN island VARCHAR(100) NULL`);
+      await safeAlter(connection, `ALTER TABLE submissions MODIFY COLUMN pin_code VARCHAR(20) NULL`);
+      await safeAlter(connection, `ALTER TABLE submissions MODIFY COLUMN email VARCHAR(255) NULL`);
+
+      await safeAlter(connection, `ALTER TABLE letter_templates ADD COLUMN campaign_id INT NULL`);
+      await safeAlter(connection, `ALTER TABLE letter_templates ADD COLUMN campaign_letter_id INT NULL`);
+      await safeAlter(connection, `ALTER TABLE letter_templates ADD COLUMN to_block TEXT NULL`);
+      await safeAlter(connection, `ALTER TABLE letter_templates ADD COLUMN body_html LONGTEXT NULL`);
+      await safeAlter(connection, `ALTER TABLE letter_templates ADD COLUMN editor_mode VARCHAR(20) DEFAULT 'raw_html'`);
+      await safeAlter(connection, `ALTER TABLE letter_templates ADD COLUMN auto_wrapper BOOLEAN DEFAULT FALSE`);
+
+      await safeAlter(connection, `ALTER TABLE objection_letters ADD COLUMN campaign_id INT NULL`);
+      await safeAlter(connection, `ALTER TABLE objection_letters ADD COLUMN campaign_letter_id INT NULL`);
     }
 
     // Seed default settings
@@ -314,61 +482,107 @@ export async function initializeDatabase() {
       console.log('[Database] Default admin created (username: lakstudentsassociation@gmail.com)');
     }
 
-    // Seed Letter 1 Template if not exists
-    const [tmpl1]: any = await connection.query('SELECT id FROM letter_templates WHERE letter_number = 1 AND is_active = TRUE');
-    if (!tmpl1 || tmpl1.length === 0) {
-      await connection.query(`
-        INSERT INTO letter_templates (letter_number, title, version, subject, reference, copy_to, content_html, is_active)
-        VALUES (?, ?, ?, ?, ?, ?, ?, TRUE)
+    // Seed default Campaign #1 (Lakshadweep TCP Rules 2026) if not exists
+    let tcpCampaignId: number;
+    const [existingTcp]: any = await connection.query('SELECT id FROM campaigns WHERE slug = ?', ['lakshadweep-tcp-2026']);
+    if (!existingTcp || existingTcp.length === 0) {
+      const [regValRows]: any = await connection.query("SELECT setting_value FROM app_settings WHERE setting_key = 'registration_open'");
+      const initialStatus = regValRows && regValRows[0]?.setting_value === 'false' ? 'closed' : 'open';
+
+      const [campRes]: any = await connection.query(`
+        INSERT INTO campaigns (
+          slug, title, short_description, category, statutory_notice,
+          target_authority_name, target_authority_email, email_subject_template,
+          id_prefix, status, letter_selection_mode, duplicate_policy, form_preset,
+          allow_manual_date_edit, allow_custom_remarks, created_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, FALSE, 'system')
       `, [
-        OBJECTION_1_TEMPLATE.letterNumber,
-        OBJECTION_1_TEMPLATE.title,
-        OBJECTION_1_TEMPLATE.version,
-        OBJECTION_1_TEMPLATE.subject,
-        OBJECTION_1_TEMPLATE.reference,
-        JSON.stringify(OBJECTION_1_TEMPLATE.copyTo),
-        OBJECTION_1_TEMPLATE.contentHtml
+        'lakshadweep-tcp-2026',
+        'Draft Lakshadweep Town and Country Planning & Development Rules, 2026',
+        'Submit formal objections and suggestions under Section 153(7) of the Lakshadweep Town and Country Planning and Development Regulation, 2026 (Regulation No. 8 of 2026).',
+        'Town & Country Planning',
+        'Public Notice for Pre-Legislative Consultation, F.No.16/1/2022-UD(Vol.1) dated 18.09.2026, issued by the Director (Urban Development).',
+        'The Director (Urban Development), Department of Urban Development, Kavaratti',
+        'lak-ud@utl.gov.in',
+        'Objections to Draft TCP Rules 2026 - {{SUBMISSION_ID}} - {{FULL_NAME}}',
+        'LDR',
+        initialStatus,
+        'all_enabled',
+        'one_per_phone',
+        'lakshadweep_resident'
       ]);
-      console.log('[Database] Letter 1 Template seeded');
+      tcpCampaignId = campRes.insertId;
+      console.log('[Database] Default Campaign #1 (lakshadweep-tcp-2026) seeded.');
+    } else {
+      tcpCampaignId = existingTcp[0].id;
     }
 
-    // Seed Letter 2 Template if not exists
-    const [tmpl2]: any = await connection.query('SELECT id FROM letter_templates WHERE letter_number = 2 AND is_active = TRUE');
-    if (!tmpl2 || tmpl2.length === 0) {
-      await connection.query(`
-        INSERT INTO letter_templates (letter_number, title, version, subject, reference, copy_to, content_html, is_active)
-        VALUES (?, ?, ?, ?, ?, ?, ?, TRUE)
-      `, [
-        OBJECTION_2_TEMPLATE.letterNumber,
-        OBJECTION_2_TEMPLATE.title,
-        OBJECTION_2_TEMPLATE.version,
-        OBJECTION_2_TEMPLATE.subject,
-        OBJECTION_2_TEMPLATE.reference,
-        JSON.stringify(OBJECTION_2_TEMPLATE.copyTo),
-        OBJECTION_2_TEMPLATE.contentHtml
-      ]);
-      console.log('[Database] Letter 2 Template seeded');
+    // Seed default Campaign Letters (1, 2, 3) & link templates for Campaign #1
+    const defaultLettersMeta = [
+      { def: OBJECTION_1_TEMPLATE, badge: 'Board Rules', sortOrder: 1 },
+      { def: OBJECTION_2_TEMPLATE, badge: 'Qualifications Rules', sortOrder: 2 },
+      { def: OBJECTION_3_TEMPLATE, badge: 'Authority Rules', sortOrder: 3 }
+    ];
+
+    for (const item of defaultLettersMeta) {
+      let campaignLetterId: number;
+      const [existingCL]: any = await connection.query(
+        'SELECT id FROM campaign_letters WHERE campaign_id = ? AND letter_number = ?',
+        [tcpCampaignId, item.def.letterNumber]
+      );
+      if (!existingCL || existingCL.length === 0) {
+        const [clRes]: any = await connection.query(`
+          INSERT INTO campaign_letters (campaign_id, letter_number, title, badge_label, is_enabled, sort_order)
+          VALUES (?, ?, ?, ?, TRUE, ?)
+        `, [tcpCampaignId, item.def.letterNumber, item.def.title, item.badge, item.sortOrder]);
+        campaignLetterId = clRes.insertId;
+      } else {
+        campaignLetterId = existingCL[0].id;
+      }
+
+      // Attach any legacy unlinked templates with matching letter_number to Campaign #1
+      await connection.query(
+        `UPDATE letter_templates SET campaign_id = ?, campaign_letter_id = ? WHERE letter_number = ? AND (campaign_id IS NULL OR campaign_letter_id IS NULL)`,
+        [tcpCampaignId, campaignLetterId, item.def.letterNumber]
+      );
+
+      // Seed active template if none exists for this campaign_letter_id
+      const [existingTmpl]: any = await connection.query(
+        'SELECT id FROM letter_templates WHERE campaign_letter_id = ? AND is_active = TRUE',
+        [campaignLetterId]
+      );
+      if (!existingTmpl || existingTmpl.length === 0) {
+        await connection.query(`
+          INSERT INTO letter_templates (
+            campaign_id, campaign_letter_id, letter_number, title, version,
+            subject, reference, copy_to, content_html, editor_mode, auto_wrapper, is_active
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'raw_html', FALSE, TRUE)
+        `, [
+          tcpCampaignId,
+          campaignLetterId,
+          item.def.letterNumber,
+          item.def.title,
+          item.def.version,
+          item.def.subject,
+          item.def.reference,
+          JSON.stringify(item.def.copyTo),
+          item.def.contentHtml
+        ]);
+        console.log(`[Database] Seeded Letter ${item.def.letterNumber} Template for Campaign #1`);
+      }
     }
 
-    // Seed Letter 3 Template if not exists
-    const [tmpl3]: any = await connection.query('SELECT id FROM letter_templates WHERE letter_number = 3 AND is_active = TRUE');
-    if (!tmpl3 || tmpl3.length === 0) {
-      await connection.query(`
-        INSERT INTO letter_templates (letter_number, title, version, subject, reference, copy_to, content_html, is_active)
-        VALUES (?, ?, ?, ?, ?, ?, ?, TRUE)
-      `, [
-        OBJECTION_3_TEMPLATE.letterNumber,
-        OBJECTION_3_TEMPLATE.title,
-        OBJECTION_3_TEMPLATE.version,
-        OBJECTION_3_TEMPLATE.subject,
-        OBJECTION_3_TEMPLATE.reference,
-        JSON.stringify(OBJECTION_3_TEMPLATE.copyTo),
-        OBJECTION_3_TEMPLATE.contentHtml
-      ]);
-      console.log('[Database] Letter 3 Template seeded');
-    }
+    // Backfill legacy submissions & objection_letters to Campaign #1
+    await connection.query(
+      'UPDATE submissions SET campaign_id = ? WHERE campaign_id IS NULL',
+      [tcpCampaignId]
+    );
+    await connection.query(
+      'UPDATE objection_letters SET campaign_id = ? WHERE campaign_id IS NULL',
+      [tcpCampaignId]
+    );
 
-    console.log('[Database] Schema initialization and seeding complete.');
+    console.log('[Database] Schema initialization and migration complete.');
   } finally {
     connection.release();
   }

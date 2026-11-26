@@ -16,16 +16,22 @@ export const ISLANDS = [
 ] as const;
 
 export const submissionSchema = z.object({
+  campaignSlug: z.string().optional(),
+  campaignId: z.union([z.string(), z.number()]).optional(),
   fullName: z.string().min(2, 'Full name is required (at least 2 characters)'),
-  relationship: z.enum(['S/o', 'D/o', 'W/o'], {
-    errorMap: () => ({ message: 'Please select a valid relationship (S/o, D/o, or W/o)' })
-  }),
-  parentSpouseName: z.string().min(2, 'Parent or Spouse name is required'),
-  houseName: z.string().min(1, 'House name is required'),
-  island: z.enum(ISLANDS, {
-    errorMap: () => ({ message: 'Please select a valid island from the Union Territory of Lakshadweep' })
-  }),
-  pinCode: z.string().regex(/^\d{6}$/, 'PIN Code must be a 6-digit number (e.g. 682555)'),
+  relationship: z.string().optional(),
+  parentSpouseName: z.string().optional(),
+  houseName: z.string().optional(),
+  island: z.string().optional(),
+  address: z.string().optional(),
+  city: z.string().optional(),
+  state: z.string().optional(),
+  pinCode: z
+    .string()
+    .optional()
+    .refine(val => !val || !val.trim() || /^\d{6}$/.test(val.trim()), {
+      message: 'PIN Code must be a 6-digit number (e.g. 682555)'
+    }),
   email: z
     .string()
     .optional()
@@ -37,12 +43,14 @@ export const submissionSchema = z.object({
   date: z.string().regex(/^\d{2}\.\d{2}\.\d{4}$/, 'Date must be formatted as DD.MM.YYYY'),
   signatureType: z.enum(['drawn', 'uploaded']),
   signatureData: z.string().optional(),
+  customRemarks: z.string().optional(),
+  customFields: z.union([z.string(), z.record(z.any())]).optional(),
+  selectedLetterNumbers: z.union([z.string(), z.array(z.union([z.number(), z.string()]))]).optional(),
   idempotencyKey: z.string().optional()
 });
 
 export function validateSubmission(req: Request, res: Response, next: NextFunction) {
   try {
-    // If multipart/form-data, req.body fields might be strings
     const parsed = submissionSchema.parse(req.body);
     req.body = parsed;
     next();

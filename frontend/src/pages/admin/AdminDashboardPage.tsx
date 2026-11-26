@@ -4,63 +4,82 @@ import {
   FileText,
   Clock,
   Calendar,
-  CheckCircle2,
-  Send,
-  AlertCircle,
   TrendingUp,
   MapPin,
   ArrowRight,
-  Eye,
-  Download,
-  Power
+  Power,
+  Plus,
+  Layers,
+  AlertTriangle
 } from 'lucide-react';
-import { getDashboardStats, getPublicSettings, updateAppSetting } from '../../services/api';
-import { DashboardStats } from '../../types';
+import {
+  getDashboardStats,
+  getAdminCampaigns,
+  updateCampaignStatus,
+  toggleCampaignLetter
+} from '../../services/api';
+import { CampaignItem, DashboardStats } from '../../types';
 
 export const AdminDashboardPage: React.FC = () => {
   const [stats, setStats] = useState<DashboardStats | null>(null);
+  const [campaigns, setCampaigns] = useState<CampaignItem[]>([]);
+  const [selectedCampaignId, setSelectedCampaignId] = useState<string>('All');
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string>('');
-  const [registrationOpen, setRegistrationOpen] = useState<boolean>(true);
-  const [isTogglingRegistration, setIsTogglingRegistration] = useState<boolean>(false);
-  const [registrationActionMsg, setRegistrationActionMsg] = useState<string>('');
+  const [actionMsg, setActionMsg] = useState<string>('');
 
-  useEffect(() => {
-    getDashboardStats()
-      .then(res => setStats(res))
-      .catch(err => setError(err.message || 'Failed to load stats'))
-      .finally(() => setLoading(false));
-
-    getPublicSettings()
-      .then(settings => {
-        setRegistrationOpen(settings.registration_open !== 'false');
-      })
-      .catch(() => {});
-  }, []);
-
-  const handleToggleRegistration = async () => {
-    const nextState = !registrationOpen;
-    const confirmMsg = nextState
-      ? 'Are you sure you want to RE-OPEN public registrations?'
-      : 'Are you sure you want to CLOSE registrations? Public users will no longer be able to submit objections.';
-
-    if (!window.confirm(confirmMsg)) return;
-
-    setIsTogglingRegistration(true);
-    setRegistrationActionMsg('');
+  const loadData = async (campFilter: string = selectedCampaignId) => {
+    setLoading(true);
+    setError('');
     try {
-      await updateAppSetting('registration_open', nextState ? 'true' : 'false');
-      setRegistrationOpen(nextState);
-      setRegistrationActionMsg(nextState ? 'Registration opened successfully' : 'Registration closed successfully');
-      setTimeout(() => setRegistrationActionMsg(''), 4000);
+      const [s, cList] = await Promise.all([
+        getDashboardStats(campFilter),
+        getAdminCampaigns()
+      ]);
+      setStats(s);
+      setCampaigns(cList);
     } catch (err: any) {
-      alert(err.message || 'Failed to update registration status');
+      setError(err.message || 'Failed to load dashboard');
     } finally {
-      setIsTogglingRegistration(false);
+      setLoading(false);
     }
   };
 
-  if (loading) {
+  useEffect(() => {
+    loadData(selectedCampaignId);
+  }, [selectedCampaignId]);
+
+  const handleToggleTopic = async (c: CampaignItem) => {
+    const nextStatus = c.status === 'open' ? 'closed' : 'open';
+    const confirmMsg =
+      nextStatus === 'open'
+        ? `Open "${c.title}" for public submissions?`
+        : `Close "${c.title}"? Public users will no longer be able to submit new objections to this topic.`;
+    if (!window.confirm(confirmMsg)) return;
+
+    try {
+      await updateCampaignStatus(c.id, nextStatus);
+      setActionMsg(`"${c.title}" is now ${nextStatus.toUpperCase()}`);
+      setTimeout(() => setActionMsg(''), 4000);
+      await loadData(selectedCampaignId);
+    } catch (err: any) {
+      alert(err.message || 'Failed to update topic status');
+    }
+  };
+
+  const handleToggleLetter = async (letterId: number, currentEnabled: boolean, letterTitle: string) => {
+    const next = !currentEnabled;
+    try {
+      await toggleCampaignLetter(letterId, next);
+      setActionMsg(`"${letterTitle}" toggled ${next ? 'ON' : 'OFF'}`);
+      setTimeout(() => setActionMsg(''), 4000);
+      await loadData(selectedCampaignId);
+    } catch (err: any) {
+      alert(err.message || 'Failed to toggle letter');
+    }
+  };
+
+  if (loading && !stats) {
     return (
       <div className="py-20 text-center">
         <div className="inline-block animate-spin w-8 h-8 border-4 border-gov-blue border-t-transparent rounded-full mb-3" />
@@ -94,76 +113,145 @@ export const AdminDashboardPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Top Welcome */}
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">Administration Overview</h1>
-        <p className="text-xs text-slate-500 mt-0.5">
-          Real-time tracking of public objections to the Draft Lakshadweep Town & Country Planning Rules, 2026
-        </p>
-      </div>
-
-      {/* Registration ON / OFF Control Banner */}
-      <div
-        className={`p-4 sm:p-5 rounded-xl border transition-all ${
-          registrationOpen
-            ? 'bg-emerald-50/70 border-emerald-300'
-            : 'bg-red-50/80 border-red-300'
-        } flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs`}
-      >
-        <div className="flex items-start sm:items-center gap-3.5">
-          <div
-            className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
-              registrationOpen ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'
-            }`}
-          >
-            <Power className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-bold text-slate-900">Public Registration Status</h2>
-              <span
-                className={`text-[11px] font-extrabold px-2.5 py-0.5 rounded-full ${
-                  registrationOpen
-                    ? 'bg-emerald-200 text-emerald-900'
-                    : 'bg-red-200 text-red-900'
-                }`}
-              >
-                {registrationOpen ? '● REGISTRATION IS OPEN' : '■ REGISTRATION IS CLOSED'}
-              </span>
-            </div>
-            <p className="text-xs text-slate-600 mt-1">
-              {registrationOpen
-                ? 'The public form is active and accepting submissions. Click the button to close registrations.'
-                : 'The public form is closed. New submissions are blocked (tracking and PDF downloads remain open).'}
-            </p>
-            {registrationActionMsg && (
-              <p className="text-xs font-semibold text-emerald-700 mt-1">
-                ✓ {registrationActionMsg}
-              </p>
-            )}
-          </div>
+      {/* Top Welcome + Create Objection CTA + Filter */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">Administration Overview</h1>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Create objection topics, toggle individual letters ON/OFF, and monitor submissions across all consultations.
+          </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={handleToggleRegistration}
-            disabled={isTogglingRegistration}
-            className={`px-4 py-2.5 rounded-lg text-xs font-bold transition-all flex items-center gap-2 shadow-sm ${
-              registrationOpen
-                ? 'bg-red-600 hover:bg-red-700 text-white'
-                : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-            } ${isTogglingRegistration ? 'opacity-70 cursor-wait' : ''}`}
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={selectedCampaignId}
+            onChange={e => setSelectedCampaignId(e.target.value)}
+            className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-gov-blue"
           >
-            <Power className="w-4 h-4" />
-            <span>
-              {isTogglingRegistration
-                ? 'Updating...'
-                : registrationOpen
-                ? 'Turn OFF (Close Registration)'
-                : 'Turn ON (Open Registration)'}
-            </span>
-          </button>
+            <option value="All">All Objection Topics ({campaigns.length})</option>
+            {campaigns.map(c => (
+              <option key={c.id} value={String(c.id)}>
+                {c.title}
+              </option>
+            ))}
+          </select>
+
+          <Link
+            to="/admin/campaigns?create=1"
+            className="px-4 py-2 bg-gov-blue hover:bg-gov-navy text-white text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-sm"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Create New Objection</span>
+          </Link>
+        </div>
+      </div>
+
+      {actionMsg && (
+        <div className="p-3 bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-semibold rounded-lg">
+          ✓ {actionMsg}
+        </div>
+      )}
+
+      {/* Objection Topics & Per-Letter Separate Toggles Panel */}
+      <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b pb-3">
+          <div className="flex items-center gap-2">
+            <Layers className="w-4 h-4 text-gov-blue" />
+            <h2 className="text-sm font-bold text-slate-900">
+              Active Objection Topics &amp; Individual Letter Toggles
+            </h2>
+          </div>
+          <Link to="/admin/campaigns" className="text-xs font-semibold text-gov-blue hover:underline flex items-center gap-1">
+            <span>Manage Topics &amp; Edit Letter Content</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+
+        <div className="space-y-3">
+          {campaigns.map(c => {
+            const isOpen = c.status === 'open';
+            const letters = c.letters || [];
+            const enabledCount = letters.filter(l => l.isEnabled).length;
+
+            return (
+              <div
+                key={c.id}
+                className={`p-4 rounded-xl border ${
+                  isOpen ? 'bg-emerald-50/30 border-emerald-200' : 'bg-slate-50 border-slate-200'
+                } space-y-3`}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-sm text-slate-900">{c.title}</span>
+                      <span
+                        className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                          isOpen ? 'bg-emerald-200 text-emerald-900' : 'bg-slate-200 text-slate-700'
+                        }`}
+                      >
+                        {isOpen ? '● OPEN' : c.status.toUpperCase()}
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        {c.submissionCount || 0} submissions
+                      </span>
+                    </div>
+                    {isOpen && enabledCount === 0 && (
+                      <p className="text-[11px] text-amber-700 font-semibold mt-1 flex items-center gap-1">
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                        <span>0 letters enabled — toggle at least 1 letter ON below to display publicly.</span>
+                      </p>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleToggleTopic(c)}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0 ${
+                      isOpen
+                        ? 'bg-red-600 hover:bg-red-700 text-white'
+                        : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                    }`}
+                  >
+                    <Power className="w-3.5 h-3.5" />
+                    <span>{isOpen ? 'Close Topic' : 'Open Topic'}</span>
+                  </button>
+                </div>
+
+                {/* Per-Letter Independent ON/OFF Switches */}
+                {letters.length > 0 && (
+                  <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-200/70">
+                    {letters.map(l => (
+                      <button
+                        key={l.id}
+                        type="button"
+                        onClick={() => handleToggleLetter(l.id, l.isEnabled, l.title)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold border flex items-center gap-2 transition-colors ${
+                          l.isEnabled
+                            ? 'bg-white border-emerald-300 text-emerald-900 hover:bg-emerald-50'
+                            : 'bg-slate-100 border-slate-300 text-slate-500 hover:bg-slate-200'
+                        }`}
+                        title={`Click to toggle Letter ${l.letterNumber} ${l.isEnabled ? 'OFF' : 'ON'}`}
+                      >
+                        <span
+                          className={`w-2 h-2 rounded-full ${l.isEnabled ? 'bg-emerald-500' : 'bg-slate-400'}`}
+                        />
+                        <span>
+                          L{l.letterNumber}: {l.badgeLabel || l.title}
+                        </span>
+                        <span
+                          className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded ${
+                            l.isEnabled ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
+                          }`}
+                        >
+                          {l.isEnabled ? 'ON' : 'OFF'}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
 
@@ -198,16 +286,14 @@ export const AdminDashboardPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Analytics Grid: Island Breakdown & Activity Timeline */}
+      {/* Analytics Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* Island Breakdown */}
         <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
               <MapPin className="w-4 h-4 text-gov-blue" />
-              <span>Submissions by Island Jurisdiction</span>
+              <span>Submissions by Jurisdiction / Island</span>
             </h2>
-            <span className="text-xs text-slate-400">All 11 Islands</span>
           </div>
 
           <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
@@ -235,7 +321,6 @@ export const AdminDashboardPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Timeline activity */}
         <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">

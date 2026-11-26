@@ -8,6 +8,7 @@ import { initializeDatabase } from './config/initDb';
 import submissionRoutes from './routes/submissionRoutes';
 import adminRoutes from './routes/adminRoutes';
 import templateRoutes from './routes/templateRoutes';
+import campaignRoutes from './routes/campaignRoutes';
 
 dotenv.config();
 
@@ -86,6 +87,9 @@ app.get(['/api/health', '/health'], (_req: Request, res: Response) => {
 });
 
 // API Routes (mount on both /api/* and root /* for flexible serverless rewrites)
+app.use('/api/campaigns', campaignRoutes);
+app.use('/campaigns', campaignRoutes);
+
 app.use('/api/submissions', submissionRoutes);
 app.use('/submissions', submissionRoutes);
 

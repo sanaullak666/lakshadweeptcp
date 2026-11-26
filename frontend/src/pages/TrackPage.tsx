@@ -1,6 +1,17 @@
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Search, FileText, CheckCircle2, Clock, Eye, Printer, Shield, AlertCircle, Mail, Copy, Check, Send } from 'lucide-react';
+import {
+  Search,
+  CheckCircle2,
+  Eye,
+  Printer,
+  AlertCircle,
+  Mail,
+  Copy,
+  Check,
+  Send,
+  Download
+} from 'lucide-react';
 import { getSubmission } from '../services/api';
 
 export const TrackPage: React.FC = () => {
@@ -9,7 +20,7 @@ export const TrackPage: React.FC = () => {
   const tokenFromUrl = searchParams.get('token') || '';
 
   const [submissionId, setSubmissionId] = useState<string>(idFromUrl);
-  const [accessToken, setAccessToken] = useState<string>(tokenFromUrl);
+  const [accessToken] = useState<string>(tokenFromUrl);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
   const [data, setData] = useState<any>(null);
@@ -50,13 +61,20 @@ export const TrackPage: React.FC = () => {
       case 'Reviewed':
         return <span className="px-3 py-1 bg-purple-100 text-purple-800 rounded-full font-bold text-xs">Reviewed</span>;
       case 'Forwarded':
-        return <span className="px-3 py-1 bg-emerald-100 text-emerald-800 rounded-full font-bold text-xs">Forwarded to Department</span>;
+        return <span className="px-3 py-1 bg-emerald-100 text-emerald-800 rounded-full font-bold text-xs">Forwarded to Authority</span>;
       case 'Rejected':
         return <span className="px-3 py-1 bg-red-100 text-red-800 rounded-full font-bold text-xs">Rejected</span>;
       default:
         return <span className="px-3 py-1 bg-slate-100 text-slate-800 rounded-full font-bold text-xs">{status}</span>;
     }
   };
+
+  const resolvedId = data?.submissionId || data?.submission?.submissionId || '';
+  const resolvedDate = data?.submissionDate || data?.submission?.submissionDate || '';
+  const resolvedLocation = data?.island || data?.submission?.island || 'General';
+  const resolvedStatus = data?.status || data?.submission?.status || 'Submitted';
+  const targetEmail = data?.campaign?.targetAuthorityEmail || '';
+  const emailSubject = data?.campaign?.emailSubject || `Objection Submission - ${resolvedId}`;
 
   return (
     <div className="container mx-auto max-w-3xl px-4 py-10 space-y-8">
@@ -70,7 +88,7 @@ export const TrackPage: React.FC = () => {
             Track Objection Submission Status
           </h1>
           <p className="text-xs text-slate-500 mt-1">
-            Enter your official Submission Reference ID (e.g., LDR-2026-000001) or registered 10-digit Mobile Number to verify acknowledgment status.
+            Enter your Submission Reference ID (e.g., LDR-2026-000001) or registered 10-digit Mobile Number.
           </p>
         </div>
 
@@ -85,7 +103,7 @@ export const TrackPage: React.FC = () => {
             <Search className="w-5 h-5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="Submission ID (LDR-...) or 10-digit Mobile Number"
+              placeholder="Submission ID or 10-digit Mobile Number"
               value={submissionId}
               onChange={e => setSubmissionId(e.target.value.toUpperCase())}
               className="w-full pl-10 pr-4 py-2.5 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-gov-blue uppercase"
@@ -109,29 +127,60 @@ export const TrackPage: React.FC = () => {
         )}
       </div>
 
+      {/* Multi-Campaign Switcher if phone matched multiple objections */}
+      {data?.otherSubmissions && data.otherSubmissions.length > 1 && (
+        <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 space-y-2">
+          <p className="text-xs font-bold text-gov-navy">
+            Multiple Submissions Found for This Mobile Number ({data.otherSubmissions.length}):
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {data.otherSubmissions.map((item: any) => (
+              <button
+                key={item.submissionId}
+                onClick={() => {
+                  setSubmissionId(item.submissionId);
+                  handleTrack(item.submissionId);
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                  item.submissionId === resolvedId
+                    ? 'bg-gov-blue text-white border-gov-blue'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                }`}
+              >
+                {item.submissionId} &bull; {item.campaignTitle}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Result Display */}
       {data && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 md:p-8 space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
             <div>
-              <span className="text-xs text-slate-400 font-mono">Submission Reference</span>
-              <h2 className="text-2xl font-bold font-mono text-gov-blue">{data.submissionId}</h2>
+              <span className="text-xs text-slate-400 font-mono block">
+                {data.campaign?.title || 'Submission Reference'}
+              </span>
+              <h2 className="text-2xl font-bold font-mono text-gov-blue">{resolvedId}</h2>
             </div>
-            <div>{getStatusBadge(data.status)}</div>
+            <div>{getStatusBadge(resolvedStatus)}</div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 bg-slate-50 p-4 rounded-lg text-xs">
             <div>
               <span className="text-slate-400 block">Submission Date</span>
-              <span className="font-semibold text-slate-800">{data.submissionDate}</span>
+              <span className="font-semibold text-slate-800">{resolvedDate}</span>
             </div>
             <div>
-              <span className="text-slate-400 block">Island Jurisdiction</span>
-              <span className="font-semibold text-slate-800">{data.island || data.submission?.island}</span>
+              <span className="text-slate-400 block">Jurisdiction</span>
+              <span className="font-semibold text-slate-800">{resolvedLocation}</span>
             </div>
             <div>
               <span className="text-slate-400 block">Generated Letters</span>
-              <span className="font-bold text-gov-blue">{data.letters ? `${data.letters.length} Letters` : '3 Letters'}</span>
+              <span className="font-bold text-gov-blue">
+                {data.letters ? `${data.letters.length} ${data.letters.length === 1 ? 'Letter' : 'Letters'}` : '—'}
+              </span>
             </div>
             <div>
               <span className="text-slate-400 block">System Acknowledged</span>
@@ -142,50 +191,47 @@ export const TrackPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Objection Letters Display */}
           {data.letters && data.letters.length > 0 && (
             <div className="space-y-4 pt-2">
-              {/* Statutory Email Submission Reminder */}
-              <div className="bg-amber-50/85 border border-amber-300 rounded-xl p-4 space-y-2 text-xs">
-                <div className="flex items-center gap-2 text-amber-900 font-bold text-sm">
-                  <Mail className="w-4 h-4 text-amber-600 shrink-0" />
-                  <span>Reminder: Email Your Saved Letters to the Department</span>
+              {targetEmail && (
+                <div className="bg-amber-50/85 border border-amber-300 rounded-xl p-4 space-y-2 text-xs">
+                  <div className="flex items-center gap-2 text-amber-900 font-bold text-sm">
+                    <Mail className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>Reminder: Email Your Saved Letters to the Authority</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <span className="font-mono font-bold text-slate-900 bg-white px-2.5 py-1 border border-amber-300 rounded text-xs select-all">
+                      {targetEmail}
+                    </span>
+                    <button
+                      onClick={() => {
+                        navigator.clipboard.writeText(targetEmail);
+                        setCopiedEmail(true);
+                        setTimeout(() => setCopiedEmail(false), 2000);
+                      }}
+                      className="px-2.5 py-1 bg-white hover:bg-amber-100 border border-amber-300 rounded text-[11px] font-semibold text-slate-700 flex items-center gap-1"
+                    >
+                      {copiedEmail ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedEmail ? 'Copied' : 'Copy Email'}</span>
+                    </button>
+                    <a
+                      href={`mailto:${targetEmail}?subject=${encodeURIComponent(emailSubject)}`}
+                      className="px-2.5 py-1 bg-gov-blue hover:bg-gov-navy text-white rounded text-[11px] font-semibold flex items-center gap-1"
+                    >
+                      <Send className="w-3 h-3" />
+                      <span>Compose Email</span>
+                    </a>
+                  </div>
                 </div>
-                <p className="text-slate-700">
-                  Please click <strong>Print</strong> on each letter below and choose <strong>"Save as PDF"</strong>, then email them to:
-                </p>
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <span className="font-mono font-bold text-slate-900 bg-white px-2.5 py-1 border border-amber-300 rounded text-xs select-all">
-                    lak-ud@utl.gov.in
-                  </span>
-                  <button
-                    onClick={() => {
-                      navigator.clipboard.writeText('lak-ud@utl.gov.in');
-                      setCopiedEmail(true);
-                      setTimeout(() => setCopiedEmail(false), 2000);
-                    }}
-                    className="px-2.5 py-1 bg-white hover:bg-amber-100 border border-amber-300 rounded text-[11px] font-semibold text-slate-700 flex items-center gap-1 transition-colors"
-                  >
-                    {copiedEmail ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copiedEmail ? 'Copied' : 'Copy Email'}</span>
-                  </button>
-                  <a
-                    href={`mailto:lak-ud@utl.gov.in?subject=${encodeURIComponent(`Objection to Draft Lakshadweep TCP Rules 2026 - ${data.submissionId}`)}`}
-                    className="px-2.5 py-1 bg-gov-blue hover:bg-gov-navy text-white rounded text-[11px] font-semibold flex items-center gap-1 transition-colors shadow-xs"
-                  >
-                    <Send className="w-3 h-3" />
-                    <span>Compose Email</span>
-                  </a>
-                </div>
-              </div>
+              )}
 
               <div className="flex items-center justify-between border-b pb-2">
                 <div>
                   <h3 className="font-bold text-slate-900 text-sm sm:text-base">Generated Objection Letters</h3>
-                  <p className="text-xs text-slate-500">View or print your official objection letters.</p>
+                  <p className="text-xs text-slate-500">View, print, or download your official objection letters.</p>
                 </div>
                 <span className="text-xs font-semibold px-2.5 py-1 bg-blue-50 text-gov-blue rounded-full border border-blue-100">
-                  {data.letters.length} Letters
+                  {data.letters.length} {data.letters.length === 1 ? 'Letter' : 'Letters'}
                 </span>
               </div>
 
@@ -207,8 +253,7 @@ export const TrackPage: React.FC = () => {
                         href={letter.viewUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="px-3.5 py-1.5 border border-slate-300 hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 flex items-center gap-1.5 transition-colors shadow-sm"
-                        title="View Letter in New Tab"
+                        className="px-3 py-1.5 border border-slate-300 hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 flex items-center gap-1.5"
                       >
                         <Eye className="w-3.5 h-3.5 text-gov-blue" />
                         <span>View</span>
@@ -218,11 +263,19 @@ export const TrackPage: React.FC = () => {
                         href={letter.viewUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="px-3.5 py-1.5 bg-gov-blue hover:bg-gov-navy text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-sm"
-                        title="Open Print Dialog"
+                        className="px-3 py-1.5 bg-gov-blue hover:bg-gov-navy text-white rounded-lg text-xs font-semibold flex items-center gap-1.5"
                       >
                         <Printer className="w-3.5 h-3.5" />
                         <span>Print</span>
+                      </a>
+
+                      <a
+                        href={letter.downloadUrl}
+                        download
+                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>PDF</span>
                       </a>
                     </div>
                   </div>

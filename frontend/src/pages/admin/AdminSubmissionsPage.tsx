@@ -21,9 +21,10 @@ import {
   updateSubmissionStatus,
   getExportCsvUrl,
   updateSubmission,
-  deleteSubmission
+  deleteSubmission,
+  getAdminCampaigns
 } from '../../services/api';
-import { SubmissionListItem, ISLANDS_LIST } from '../../types';
+import { SubmissionListItem, ISLANDS_LIST, CampaignItem } from '../../types';
 
 export const AdminSubmissionsPage: React.FC = () => {
   const [submissions, setSubmissions] = useState<SubmissionListItem[]>([]);
@@ -31,6 +32,8 @@ export const AdminSubmissionsPage: React.FC = () => {
   const [error, setError] = useState<string>('');
 
   // Filters
+  const [campaigns, setCampaigns] = useState<CampaignItem[]>([]);
+  const [campaignId, setCampaignId] = useState<string>('All');
   const [search, setSearch] = useState<string>('');
   const [island, setIsland] = useState<string>('All');
   const [status, setStatus] = useState<string>('All');
@@ -74,6 +77,7 @@ export const AdminSubmissionsPage: React.FC = () => {
         page,
         limit: 15,
         search,
+        campaignId: campaignId === 'All' ? undefined : campaignId,
         island: island === 'All' ? undefined : island,
         status: status === 'All' ? undefined : status,
         dateRange: dateRange === 'all' ? undefined : dateRange
@@ -89,8 +93,12 @@ export const AdminSubmissionsPage: React.FC = () => {
   };
 
   useEffect(() => {
+    getAdminCampaigns().then(setCampaigns).catch(() => {});
+  }, []);
+
+  useEffect(() => {
     fetchSubmissions();
-  }, [page, island, status, dateRange]);
+  }, [page, campaignId, island, status, dateRange]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -158,7 +166,7 @@ export const AdminSubmissionsPage: React.FC = () => {
     }
   };
 
-  const getDownloadUrl = (submissionId: string, letterNum: 1 | 2 | 3 | 'both', accessToken?: string) => {
+  const getDownloadUrl = (submissionId: string, letterNum: number | 'both', accessToken?: string) => {
     const adminToken = localStorage.getItem('lakshadweep_admin_token') || '';
     const tokenQuery = accessToken ? `token=${accessToken}` : (adminToken ? `admin_token=${adminToken}` : '');
     const base = letterNum === 'both'
@@ -191,7 +199,7 @@ export const AdminSubmissionsPage: React.FC = () => {
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-slate-900">Registered Objection Submissions</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Total records found: <strong className="text-slate-800">{totalCount}</strong> submissions (each containing 2 separate legal objection letters)
+            Total records found: <strong className="text-slate-800">{totalCount}</strong> submissions across objection topics
           </p>
         </div>
 
@@ -205,7 +213,7 @@ export const AdminSubmissionsPage: React.FC = () => {
           </button>
 
           <a
-            href={getExportCsvUrl(island, status)}
+            href={getExportCsvUrl(island, status, campaignId)}
             download
             className="px-3.5 py-2 bg-gov-blue hover:bg-gov-navy text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors shadow-sm"
           >
@@ -236,7 +244,27 @@ export const AdminSubmissionsPage: React.FC = () => {
           </button>
         </form>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-1 text-xs">
+          {/* Topic Filter */}
+          <div>
+            <label className="block text-slate-500 font-semibold mb-1">Objection Topic:</label>
+            <select
+              value={campaignId}
+              onChange={e => {
+                setCampaignId(e.target.value);
+                setPage(1);
+              }}
+              className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-gov-blue"
+            >
+              <option value="All">All Objection Topics</option>
+              {campaigns.map(c => (
+                <option key={c.id} value={String(c.id)}>
+                  {c.title}
+                </option>
+              ))}
+            </select>
+          </div>
+
           {/* Island Filter */}
           <div>
             <label className="block text-slate-500 font-semibold mb-1">Island Jurisdiction:</label>
@@ -336,7 +364,12 @@ export const AdminSubmissionsPage: React.FC = () => {
                     return (
                       <tr key={sub.id} className="hover:bg-slate-50/80 transition-colors">
                         <td className="p-3.5 font-mono font-bold text-gov-blue whitespace-nowrap">
-                          {sub.submission_id}
+                          <div>{sub.submission_id}</div>
+                          {sub.campaign_title && (
+                            <div className="text-[10px] font-sans font-medium text-slate-400 truncate max-w-[160px]" title={sub.campaign_title}>
+                              {sub.campaign_title}
+                            </div>
+                          )}
                         </td>
                         <td className="p-3.5">
                           <p className="font-semibold text-slate-900">{sub.full_name}</p>
@@ -359,33 +392,18 @@ export const AdminSubmissionsPage: React.FC = () => {
                         </td>
                         <td className="p-3.5 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5 justify-end">
-                            <a
-                              href={getDownloadUrl(sub.submission_id, 1, sub.access_token)}
-                              download
-                              title="Download Letter 1 PDF (Planning & Dev Board Rules)"
-                              className="inline-flex items-center gap-1 px-2 py-1 bg-blue-50 text-blue-700 hover:bg-blue-600 hover:text-white border border-blue-200 rounded text-[11px] font-semibold transition-colors"
-                            >
-                              <FileText className="w-3.5 h-3.5" />
-                              <span>L1</span>
-                            </a>
-                            <a
-                              href={getDownloadUrl(sub.submission_id, 2, sub.access_token)}
-                              download
-                              title="Download Letter 2 PDF (Town Planner Qualifications)"
-                              className="inline-flex items-center gap-1 px-2 py-1 bg-amber-50 text-amber-800 hover:bg-amber-600 hover:text-white border border-amber-200 rounded text-[11px] font-semibold transition-colors"
-                            >
-                              <FileText className="w-3.5 h-3.5" />
-                              <span>L2</span>
-                            </a>
-                            <a
-                              href={getDownloadUrl(sub.submission_id, 3, sub.access_token)}
-                              download
-                              title="Download Letter 3 PDF (Planning & Dev Authority Rules)"
-                              className="inline-flex items-center gap-1 px-2 py-1 bg-emerald-50 text-emerald-800 hover:bg-emerald-600 hover:text-white border border-emerald-200 rounded text-[11px] font-semibold transition-colors"
-                            >
-                              <FileText className="w-3.5 h-3.5" />
-                              <span>L3</span>
-                            </a>
+                            {(sub.letter_numbers && sub.letter_numbers.length > 0 ? sub.letter_numbers : [1, 2, 3]).map(num => (
+                              <a
+                                key={num}
+                                href={getDownloadUrl(sub.submission_id, num, sub.access_token)}
+                                download
+                                title={`Download Letter ${num} PDF`}
+                                className="inline-flex items-center gap-1 px-2 py-1 bg-blue-50 text-blue-700 hover:bg-blue-600 hover:text-white border border-blue-200 rounded text-[11px] font-semibold transition-colors"
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                                <span>L{num}</span>
+                              </a>
+                            ))}
                             <a
                               href={getDownloadUrl(sub.submission_id, 'both', sub.access_token)}
                               download
@@ -461,30 +479,17 @@ export const AdminSubmissionsPage: React.FC = () => {
 
                   <div className="space-y-2 pt-1">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <a
-                        href={getDownloadUrl(sub.submission_id, 1, sub.access_token)}
-                        download
-                        className="px-2 py-1 bg-blue-50 text-blue-700 border border-blue-200 rounded text-xs font-semibold flex items-center gap-1"
-                      >
-                        <FileText className="w-3 h-3" />
-                        <span>Letter 1</span>
-                      </a>
-                      <a
-                        href={getDownloadUrl(sub.submission_id, 2, sub.access_token)}
-                        download
-                        className="px-2 py-1 bg-amber-50 text-amber-800 border border-amber-200 rounded text-xs font-semibold flex items-center gap-1"
-                      >
-                        <FileText className="w-3 h-3" />
-                        <span>Letter 2</span>
-                      </a>
-                      <a
-                        href={getDownloadUrl(sub.submission_id, 3, sub.access_token)}
-                        download
-                        className="px-2 py-1 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded text-xs font-semibold flex items-center gap-1"
-                      >
-                        <FileText className="w-3 h-3" />
-                        <span>Letter 3</span>
-                      </a>
+                      {(sub.letter_numbers && sub.letter_numbers.length > 0 ? sub.letter_numbers : [1, 2, 3]).map(num => (
+                        <a
+                          key={num}
+                          href={getDownloadUrl(sub.submission_id, num, sub.access_token)}
+                          download
+                          className="px-2 py-1 bg-blue-50 text-blue-700 border border-blue-200 rounded text-xs font-semibold flex items-center gap-1"
+                        >
+                          <FileText className="w-3 h-3" />
+                          <span>Letter {num}</span>
+                        </a>
+                      ))}
                       <a
                         href={getDownloadUrl(sub.submission_id, 'both', sub.access_token)}
                         download
