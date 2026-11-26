@@ -203,82 +203,137 @@ export async function generatePdf(options: GeneratePdfOptions): Promise<string> 
  */
 export function htmlToPdfBuffer(title: string, html: string): Buffer {
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
-  const margin = 40;
+  const margin = 54; // ~19mm clean A4 margins
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const contentWidth = pageWidth - (margin * 2);
-  let y = margin + 20;
+  const contentWidth = pageWidth - margin * 2;
+  let y = margin + 12;
 
-  // Header Title
-  doc.setFont('times', 'bold');
-  doc.setFontSize(13);
-  doc.text('OBJECTIONS AND SUGGESTIONS', pageWidth / 2, y, { align: 'center' });
-  y += 18;
+  const ensureSpace = (neededPt: number) => {
+    if (y + neededPt > pageHeight - margin - 18) {
+      doc.addPage();
+      y = margin + 12;
+    }
+  };
 
-  doc.setFontSize(10);
-  doc.setFont('times', 'italic');
-  const titleLines = doc.splitTextToSize(title, contentWidth);
-  doc.text(titleLines, pageWidth / 2, y, { align: 'center' });
-  y += (titleLines.length * 12) + 16;
+  // Extract signature data URI before stripping HTML tags
+  let sigDataUrl = '';
+  let sigFormat: 'PNG' | 'JPEG' = 'PNG';
+  const sigMatch = html.match(/<img[^>]+src=["'](data:image\/(png|jpeg|jpg);base64,[^"']+)["'][^>]*>/i);
+  if (sigMatch && sigMatch[1]) {
+    sigDataUrl = sigMatch[1];
+    sigFormat = sigMatch[2].toLowerCase() === 'png' ? 'PNG' : 'JPEG';
+  }
 
-  // Extract clean text paragraphs from HTML
-  const cleanText = html
+  // Only add header if HTML does not already contain OBJECTIONS AND SUGGESTIONS
+  const hasBuiltInHeading = /OBJECTIONS\s+AND\s+SUGGESTIONS/i.test(html);
+  if (!hasBuiltInHeading) {
+    doc.setFont('times', 'bold');
+    doc.setFontSize(13);
+    doc.text('OBJECTIONS AND SUGGESTIONS', pageWidth / 2, y, { align: 'center' });
+    y += 18;
+
+    doc.setFontSize(10.5);
+    doc.setFont('times', 'bold');
+    const titleLines = doc.splitTextToSize(title, contentWidth);
+    doc.text(titleLines, pageWidth / 2, y, { align: 'center' });
+    y += titleLines.length * 13 + 14;
+  }
+
+  // Replace signature img with a marker token so we can place the real image cleanly
+  const htmlWithMarker = html.replace(/<img[^>]+src=["']data:image\/[^"']+["'][^>]*>/gi, ' [[SIGNATURE_IMAGE]] ');
+
+  const cleanText = htmlWithMarker
     .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
     .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/<\/p>|<\/div>|<\/tr>|<\/li>/gi, '\n\n')
+    .replace(/<li[^>]*>/gi, '\n• ')
+    .replace(/<\/p>|<\/div>|<\/tr>|<\/li>|<\/h[1-6]>/gi, '\n\n')
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<td[^>]*>/gi, ' | ')
+    .replace(/<t[dh][^>]*>/gi, '   ')
     .replace(/<[^>]+>/g, '')
     .replace(/&nbsp;/g, ' ')
     .replace(/&ldquo;|&rdquo;/g, '"')
     .replace(/&lsquo;|&rsquo;/g, "'")
+    .replace(/&ndash;/g, '–')
+    .replace(/&mdash;/g, '—')
     .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
+    .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n');
 
-  doc.setFont('times', 'normal');
-  doc.setFontSize(10.5);
-
   const paragraphs = cleanText.split('\n\n').map(p => p.trim()).filter(Boolean);
+
   for (const para of paragraphs) {
-    if (para.toUpperCase() === 'OBJECTIONS AND SUGGESTIONS') continue;
-    const isHeading = para.length < 90 && (
-      para.startsWith('Summary') || 
-      para.startsWith('Preliminary') || 
-      para.startsWith('From:') || 
-      para.startsWith('To:') || 
-      para.startsWith('Clause-by-Clause') ||
-      para.startsWith('SCHEDULE') ||
-      para.startsWith('TABLE')
-    );
+    if (para.includes('[[SIGNATURE_IMAGE]]')) {
+      const cleaned = para.replace('[[SIGNATURE_IMAGE]]', '').trim();
+      ensureSpace(75);
+      if (cleaned) {
+        doc.setFont('times', 'normal');
+        doc.setFontSize(11);
+        const lines = doc.splitTextToSize(cleaned, contentWidth);
+        doc.text(lines, margin, y);
+        y += lines.length * 14 + 4;
+      }
+      if (sigDataUrl) {
+        try {
+          doc.addImage(sigDataUrl, sigFormat, pageWidth - margin - 150, y, 110, 38);
+          y += 44;
+        } catch {
+          // Ignore malformed signature image
+        }
+      }
+      continue;
+    }
+
+    const isCenterTitle =
+      para.toUpperCase() === 'OBJECTIONS AND SUGGESTIONS' ||
+      (para.length < 180 && para.toLowerCase().startsWith('to the draft'));
+    const isHeading =
+      para.length < 90 &&
+      (para.startsWith('Summary') ||
+        para.startsWith('Preliminary') ||
+        para.startsWith('From:') ||
+        para.startsWith('To:') ||
+        para.startsWith('Copy to:') ||
+        para.startsWith('CONCLUSION') ||
+        para.startsWith('RELIEFS SOUGHT') ||
+        para.startsWith('Clause-by-Clause') ||
+        para.startsWith('SCHEDULE') ||
+        para.startsWith('TABLE'));
+
+    if (isCenterTitle) {
+      doc.setFont('times', 'bold');
+      doc.setFontSize(12.5);
+      const lines = doc.splitTextToSize(para, contentWidth);
+      ensureSpace(lines.length * 15 + 8);
+      doc.text(lines, pageWidth / 2, y, { align: 'center' });
+      y += lines.length * 15 + 8;
+      continue;
+    }
 
     if (isHeading) {
       doc.setFont('times', 'bold');
       doc.setFontSize(11);
-      y += 8;
+      y += 4;
     } else {
       doc.setFont('times', 'normal');
-      doc.setFontSize(10);
+      doc.setFontSize(10.5);
     }
 
     const lines = doc.splitTextToSize(para, contentWidth);
-    if (y + (lines.length * 13) > pageHeight - margin - 20) {
-      doc.addPage();
-      y = margin + 20;
-    }
-
+    ensureSpace(lines.length * 14 + 6);
     doc.text(lines, margin, y);
-    y += (lines.length * 13) + 6;
+    y += lines.length * 14 + 6;
   }
 
-  // Page numbering footer
   const pageCount = doc.getNumberOfPages();
   for (let i = 1; i <= pageCount; i++) {
     doc.setPage(i);
     doc.setFont('times', 'normal');
     doc.setFontSize(9);
-    doc.text(`Page ${i} of ${pageCount}`, margin, pageHeight - 20);
+    doc.setTextColor(90, 90, 90);
+    doc.text(`Page ${i} of ${pageCount}`, margin, 32);
   }
 
   return Buffer.from(doc.output('arraybuffer'));

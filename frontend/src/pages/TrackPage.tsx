@@ -13,6 +13,7 @@ import {
   Download
 } from 'lucide-react';
 import { getSubmission } from '../services/api';
+import { downloadLetterAsPdf } from '../utils/pdfDownloader';
 
 export const TrackPage: React.FC = () => {
   const [searchParams] = useSearchParams();
@@ -25,6 +26,7 @@ export const TrackPage: React.FC = () => {
   const [error, setError] = useState<string>('');
   const [data, setData] = useState<any>(null);
   const [copiedEmail, setCopiedEmail] = useState<boolean>(false);
+  const [downloadingNum, setDownloadingNum] = useState<number | null>(null);
 
   useEffect(() => {
     if (idFromUrl) {
@@ -269,14 +271,28 @@ export const TrackPage: React.FC = () => {
                         <span>Print</span>
                       </a>
 
-                      <a
-                        href={letter.downloadUrl}
-                        download
-                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5"
+                      <button
+                        type="button"
+                        disabled={downloadingNum === letter.letterNumber}
+                        onClick={async () => {
+                          setDownloadingNum(letter.letterNumber);
+                          try {
+                            await downloadLetterAsPdf(
+                              letter.finalHtml || letter.viewUrl,
+                              `Objection_Letter_${letter.letterNumber}_${resolvedId}.pdf`,
+                              letter.downloadUrl
+                            );
+                          } catch {
+                            alert('Failed to generate PDF. Please use Print -> Save as PDF.');
+                          } finally {
+                            setDownloadingNum(null);
+                          }
+                        }}
+                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
                       >
                         <Download className="w-3.5 h-3.5" />
-                        <span>PDF</span>
-                      </a>
+                        <span>{downloadingNum === letter.letterNumber ? 'Preparing...' : 'PDF'}</span>
+                      </button>
                     </div>
                   </div>
                 ))}

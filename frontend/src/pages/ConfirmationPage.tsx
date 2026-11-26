@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { SubmissionResult } from '../types';
+import { downloadLetterAsPdf } from '../utils/pdfDownloader';
 
 export const ConfirmationPage: React.FC = () => {
   const location = useLocation();
@@ -27,6 +28,7 @@ export const ConfirmationPage: React.FC = () => {
   const [showModal, setShowModal] = useState<boolean>(true);
   const [copiedEmail, setCopiedEmail] = useState<boolean>(false);
   const [copiedSubject, setCopiedSubject] = useState<boolean>(false);
+  const [downloadingNum, setDownloadingNum] = useState<number | null>(null);
 
   useEffect(() => {
     if (submissionResult) {
@@ -86,6 +88,22 @@ export const ConfirmationPage: React.FC = () => {
     navigator.clipboard.writeText(emailSubject);
     setCopiedSubject(true);
     setTimeout(() => setCopiedSubject(false), 2000);
+  };
+
+  const handleDownloadPdf = async (letter: SubmissionResult['letters'][number]) => {
+    setDownloadingNum(letter.letterNumber);
+    try {
+      const safeName = (applicant.fullName || 'Applicant').replace(/[^a-zA-Z0-9_-]/g, '_');
+      await downloadLetterAsPdf(
+        letter.finalHtml || letter.viewUrl,
+        `Objection_Letter_${letter.letterNumber}_${submissionId}_${safeName}.pdf`,
+        letter.downloadUrl
+      );
+    } catch {
+      alert('Failed to generate PDF. Please use the Print button and choose Save as PDF.');
+    } finally {
+      setDownloadingNum(null);
+    }
   };
 
   return (
@@ -316,14 +334,15 @@ export const ConfirmationPage: React.FC = () => {
                   <Printer className="w-3.5 h-3.5" />
                   <span>Print</span>
                 </a>
-                <a
-                  href={letter.downloadUrl}
-                  download
-                  className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5"
+                <button
+                  type="button"
+                  onClick={() => handleDownloadPdf(letter)}
+                  disabled={downloadingNum === letter.letterNumber}
+                  className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>PDF</span>
-                </a>
+                  <span>{downloadingNum === letter.letterNumber ? 'Preparing...' : 'PDF'}</span>
+                </button>
               </div>
             </div>
           ))}
