@@ -187,6 +187,22 @@ export async function adminLogout() {
   }
 }
 
+export async function changeAdminPassword(
+  currentPassword: string,
+  newPassword: string,
+  confirmPassword: string
+) {
+  const res = await fetch(`${API_BASE}/admin/change-password`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getAuthHeaders()
+    },
+    body: JSON.stringify({ currentPassword, newPassword, confirmPassword })
+  });
+  return parseJson<any>(res);
+}
+
 // Admin Campaigns & Per-Letter Toggles API
 export async function getAdminCampaigns(): Promise<CampaignItem[]> {
   const res = await fetch(`${API_BASE}/admin/campaigns`, {

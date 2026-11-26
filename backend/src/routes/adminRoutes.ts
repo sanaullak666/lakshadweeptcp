@@ -2,6 +2,7 @@ import { Router } from 'express';
 import {
   adminLogin,
   adminLogout,
+  changeAdminPassword,
   getDashboardStats,
   getSubmissions,
   getSubmissionDetail,
@@ -33,6 +34,7 @@ const router = Router();
 // Authentication
 router.post('/login', adminLoginLimiter, validateAdminLogin, adminLogin);
 router.post('/logout', authenticateAdmin, adminLogout);
+router.post('/change-password', authenticateAdmin, changeAdminPassword);
 
 // Dashboard
 router.get('/dashboard-stats', authenticateAdmin, getDashboardStats);

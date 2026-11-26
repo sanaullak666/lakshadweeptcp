@@ -11,7 +11,8 @@ import {
   Plus,
   Layers,
   AlertTriangle,
-  Trash2
+  Trash2,
+  KeyRound
 } from 'lucide-react';
 import {
   getDashboardStats,
@@ -21,6 +22,7 @@ import {
   deleteCampaign
 } from '../../services/api';
 import { CampaignItem, DashboardStats } from '../../types';
+import { ChangePasswordModal } from '../../components/ChangePasswordModal';
 
 export const AdminDashboardPage: React.FC = () => {
   const [stats, setStats] = useState<DashboardStats | null>(null);
@@ -32,6 +34,7 @@ export const AdminDashboardPage: React.FC = () => {
   const [deletingCampaign, setDeletingCampaign] = useState<CampaignItem | null>(null);
   const [confirmDeleteChecked, setConfirmDeleteChecked] = useState<boolean>(false);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
+  const [showChangePassword, setShowChangePassword] = useState<boolean>(false);
 
   const loadData = async (campFilter: string = selectedCampaignId) => {
     setLoading(true);
@@ -160,6 +163,15 @@ export const AdminDashboardPage: React.FC = () => {
               </option>
             ))}
           </select>
+
+          <button
+            type="button"
+            onClick={() => setShowChangePassword(true)}
+            className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg flex items-center gap-1.5 shadow-2xs"
+          >
+            <KeyRound className="w-3.5 h-3.5 text-gov-blue" />
+            <span>Change Password</span>
+          </button>
 
           <Link
             to="/admin/campaigns?create=1"
@@ -448,6 +460,14 @@ export const AdminDashboardPage: React.FC = () => {
           </div>
         </div>
       )}
+      <ChangePasswordModal
+        isOpen={showChangePassword}
+        onClose={() => setShowChangePassword(false)}
+        onSuccess={msg => {
+          setActionMsg(msg);
+          setTimeout(() => setActionMsg(''), 4000);
+        }}
+      />
     </div>
   );
 };

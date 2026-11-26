@@ -88,6 +88,88 @@ export async function adminLogout(req: AuthenticatedRequest, res: Response) {
   return res.status(200).json({ success: true, message: 'Logged out successfully' });
 }
 
+export async function changeAdminPassword(req: AuthenticatedRequest, res: Response) {
+  try {
+    if (!req.admin) {
+      return res.status(401).json({ success: false, message: 'Authentication required' });
+    }
+
+    const { currentPassword, newPassword, confirmPassword } = req.body || {};
+
+    if (!currentPassword || !newPassword) {
+      return res.status(400).json({
+        success: false,
+        message: 'Current password and new password are required.'
+      });
+    }
+
+    if (String(newPassword).length < 8) {
+      return res.status(400).json({
+        success: false,
+        message: 'New password must be at least 8 characters long.'
+      });
+    }
+
+    if (confirmPassword !== undefined && newPassword !== confirmPassword) {
+      return res.status(400).json({
+        success: false,
+        message: 'New password and confirmation password do not match.'
+      });
+    }
+
+    if (currentPassword === newPassword) {
+      return res.status(400).json({
+        success: false,
+        message: 'New password must be different from your current password.'
+      });
+    }
+
+    const [admins]: any = await pool.query(
+      'SELECT * FROM admins WHERE (id = ? OR username = ?) AND is_active = TRUE LIMIT 1',
+      [req.admin.id, req.admin.username]
+    );
+
+    if (!admins || admins.length === 0) {
+      return res.status(404).json({ success: false, message: 'Admin account not found' });
+    }
+
+    const admin = admins[0];
+    const isMatch = await bcrypt.compare(String(currentPassword), admin.password_hash);
+    if (!isMatch) {
+      await logAudit({
+        action: 'FAILED_PASSWORD_CHANGE',
+        adminUsername: admin.username,
+        details: 'Incorrect current password provided during password change attempt',
+        ipAddress: getClientIp(req)
+      });
+      return res.status(401).json({ success: false, message: 'Current password is incorrect.' });
+    }
+
+    const newHash = await bcrypt.hash(String(newPassword), 10);
+    await pool.query(
+      'UPDATE admins SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+      [newHash, admin.id]
+    );
+
+    await logAudit({
+      action: 'CHANGE_PASSWORD',
+      adminUsername: admin.username,
+      targetType: 'Admin',
+      targetId: String(admin.id),
+      details: 'Admin password updated successfully',
+      ipAddress: getClientIp(req)
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: 'Admin password updated successfully.'
+    });
+  } catch (err: any) {
+    console.error('[changeAdminPassword Error]:', err);
+    return res.status(500).json({ success: false, message: 'Failed to update admin password' });
+  }
+}
+
 export async function getDashboardStats(req: AuthenticatedRequest, res: Response) {
   try {
     const campaignId = req.query.campaignId ? parseInt(String(req.query.campaignId), 10) : null;
