@@ -1,4 +1,6 @@
 import { Request, Response } from 'express';
+import fs from 'fs';
+import path from 'path';
 import pool from '../config/database';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { logAudit } from '../services/auditService';
@@ -739,25 +741,154 @@ export async function updateCampaignLetterMeta(req: AuthenticatedRequest, res: R
   }
 }
 
+export async function deleteCampaign(req: AuthenticatedRequest, res: Response) {
+  try {
+    const campaignId = parseInt(String(req.params.id), 10);
+    const [rows]: any = await pool.query('SELECT * FROM campaigns WHERE id = ?', [campaignId]);
+    if (!rows || rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Objection topic not found' });
+    }
+    const camp = rows[0];
+
+    // Gather submission IDs and file paths for disk cleanup
+    const [subRows]: any = await pool.query(
+      'SELECT submission_id FROM submissions WHERE campaign_id = ?',
+      [campaignId]
+    );
+    const subIds: string[] = (subRows || []).map((r: any) => r.submission_id).filter(Boolean);
+
+    if (subIds.length > 0) {
+      const placeholders = subIds.map(() => '?').join(',');
+      try {
+        const [sigRows]: any = await pool.query(
+          `SELECT file_path FROM signatures WHERE submission_id IN (${placeholders})`,
+          subIds
+        );
+        for (const sig of sigRows || []) {
+          if (sig.file_path && fs.existsSync(sig.file_path)) {
+            fs.unlinkSync(sig.file_path);
+          }
+        }
+      } catch (fileErr) {
+        console.warn('[deleteCampaign] Signature cleanup warning:', fileErr);
+      }
+
+      try {
+        const [pdfRows]: any = await pool.query(
+          `SELECT pdf_path FROM objection_letters WHERE submission_id IN (${placeholders})`,
+          subIds
+        );
+        const dirs = new Set<string>();
+        for (const p of pdfRows || []) {
+          if (p.pdf_path) {
+            dirs.add(path.dirname(p.pdf_path));
+            if (fs.existsSync(p.pdf_path)) fs.unlinkSync(p.pdf_path);
+          }
+        }
+        for (const dir of dirs) {
+          if (fs.existsSync(dir)) {
+            fs.rmSync(dir, { recursive: true, force: true });
+          }
+        }
+      } catch (pdfErr) {
+        console.warn('[deleteCampaign] PDF cleanup warning:', pdfErr);
+      }
+    }
+
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+
+      if (subIds.length > 0) {
+        const placeholders = subIds.map(() => '?').join(',');
+        await connection.query(`DELETE FROM signatures WHERE submission_id IN (${placeholders})`, subIds);
+        await connection.query(`DELETE FROM objection_letters WHERE submission_id IN (${placeholders})`, subIds);
+        await connection.query(`DELETE FROM submission_status_history WHERE submission_id IN (${placeholders})`, subIds);
+        await connection.query(`DELETE FROM admin_notes WHERE submission_id IN (${placeholders})`, subIds);
+        await connection.query('DELETE FROM submissions WHERE campaign_id = ?', [campaignId]);
+      }
+
+      await connection.query('DELETE FROM objection_letters WHERE campaign_id = ?', [campaignId]);
+      await connection.query('DELETE FROM letter_templates WHERE campaign_id = ?', [campaignId]);
+      await connection.query('DELETE FROM campaign_letters WHERE campaign_id = ?', [campaignId]);
+      await connection.query('DELETE FROM campaigns WHERE id = ?', [campaignId]);
+
+      if (camp.slug === 'lakshadweep-tcp-2026') {
+        await connection.query(
+          "UPDATE app_settings SET setting_value = 'false', updated_at = CURRENT_TIMESTAMP WHERE setting_key = 'registration_open'"
+        );
+      }
+
+      await connection.commit();
+    } catch (txErr) {
+      await connection.rollback();
+      throw txErr;
+    } finally {
+      connection.release();
+    }
+
+    await logAudit({
+      adminUsername: req.admin?.username,
+      action: 'DELETE_CAMPAIGN',
+      targetType: 'Campaign',
+      targetId: String(campaignId),
+      details: `Permanently deleted topic "${camp.title}" (status: ${camp.status}) and ${subIds.length} submission(s)`,
+      ipAddress: req.ip
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: `Objection topic "${camp.title}" and all associated letters/submissions have been permanently deleted.`,
+      deletedSubmissions: subIds.length
+    });
+  } catch (err: any) {
+    console.error('[deleteCampaign Error]:', err);
+    return res.status(500).json({ success: false, message: err.message || 'Failed to delete objection topic' });
+  }
+}
+
 export async function deleteCampaignLetter(req: AuthenticatedRequest, res: Response) {
   try {
     const letterId = parseInt(String(req.params.letterId), 10);
+    const force = req.query.force === 'true' || req.body?.force === true;
+
     const [rows]: any = await pool.query('SELECT * FROM campaign_letters WHERE id = ?', [letterId]);
     if (!rows || rows.length === 0) {
       return res.status(404).json({ success: false, message: 'Letter not found' });
     }
     const letter = rows[0];
 
-    // Protect immutability: prevent deletion if submissions already generated this letter
     const [usedRows]: any = await pool.query(
       'SELECT COUNT(*) AS count FROM objection_letters WHERE campaign_letter_id = ?',
       [letterId]
     );
-    if (Number(usedRows?.[0]?.count || 0) > 0) {
+    const usedCount = Number(usedRows?.[0]?.count || 0);
+
+    if (usedCount > 0 && !force) {
       return res.status(409).json({
         success: false,
-        message: 'Cannot delete this letter because citizens have already submitted it. Turn its toggle OFF instead so historical records stay intact.'
+        code: 'LETTER_HAS_SUBMISSIONS',
+        canForceDelete: true,
+        usedCount,
+        message: `This letter was already generated in ${usedCount} submitted record(s). Confirm force deletion to permanently remove both the letter and its submitted copies.`
       });
+    }
+
+    if (usedCount > 0) {
+      try {
+        const [pdfRows]: any = await pool.query(
+          'SELECT pdf_path FROM objection_letters WHERE campaign_letter_id = ?',
+          [letterId]
+        );
+        for (const p of pdfRows || []) {
+          if (p.pdf_path && fs.existsSync(p.pdf_path)) {
+            fs.unlinkSync(p.pdf_path);
+          }
+        }
+      } catch (pdfErr) {
+        console.warn('[deleteCampaignLetter] PDF cleanup warning:', pdfErr);
+      }
+      await pool.query('DELETE FROM objection_letters WHERE campaign_letter_id = ?', [letterId]);
     }
 
     await pool.query('DELETE FROM letter_templates WHERE campaign_letter_id = ?', [letterId]);
@@ -765,14 +896,20 @@ export async function deleteCampaignLetter(req: AuthenticatedRequest, res: Respo
 
     await logAudit({
       adminUsername: req.admin?.username,
-      action: 'DELETE_CAMPAIGN_LETTER',
+      action: usedCount > 0 ? 'FORCE_DELETE_CAMPAIGN_LETTER' : 'DELETE_CAMPAIGN_LETTER',
       targetType: 'CampaignLetter',
       targetId: String(letterId),
-      details: `Deleted unused Letter ${letter.letter_number} ("${letter.title}")`,
+      details: `Deleted Letter ${letter.letter_number} ("${letter.title}")${usedCount > 0 ? ` along with ${usedCount} submitted letter record(s)` : ''}`,
       ipAddress: req.ip
     });
 
-    return res.status(200).json({ success: true, message: 'Unused letter deleted successfully' });
+    return res.status(200).json({
+      success: true,
+      message:
+        usedCount > 0
+          ? `Letter ${letter.letter_number} and ${usedCount} submitted record(s) permanently deleted.`
+          : 'Letter deleted successfully.'
+    });
   } catch (err: any) {
     console.error('[deleteCampaignLetter Error]:', err);
     return res.status(500).json({ success: false, message: 'Failed to delete letter' });

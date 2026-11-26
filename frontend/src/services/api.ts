@@ -31,7 +31,10 @@ async function parseJson<T = any>(res: Response): Promise<T> {
   }
 
   if (!res.ok) {
-    throw new Error(data.message || `Request failed with status ${res.status} (${res.statusText})`);
+    const err: any = new Error(data.message || `Request failed with status ${res.status} (${res.statusText})`);
+    err.status = res.status;
+    err.data = data;
+    throw err;
   }
 
   return data as T;
@@ -265,8 +268,17 @@ export async function updateCampaignLetterMeta(letterId: number, payload: any) {
   return parseJson<any>(res);
 }
 
-export async function deleteCampaignLetter(letterId: number) {
-  const res = await fetch(`${API_BASE}/admin/letters/${letterId}`, {
+export async function deleteCampaign(id: number) {
+  const res = await fetch(`${API_BASE}/admin/campaigns/${id}`, {
+    method: 'DELETE',
+    headers: { ...getAuthHeaders() }
+  });
+  return parseJson<any>(res);
+}
+
+export async function deleteCampaignLetter(letterId: number, force: boolean = false) {
+  const query = force ? '?force=true' : '';
+  const res = await fetch(`${API_BASE}/admin/letters/${letterId}${query}`, {
     method: 'DELETE',
     headers: { ...getAuthHeaders() }
   });

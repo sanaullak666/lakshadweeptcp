@@ -482,11 +482,26 @@ export async function initializeDatabase() {
       console.log('[Database] Default admin created (username: lakstudentsassociation@gmail.com)');
     }
 
-    // Seed default Campaign #1 (Lakshadweep TCP Rules 2026) if not exists
-    let tcpCampaignId: number;
+    // Seed default Campaign #1 (Lakshadweep TCP Rules 2026) only once ever
+    // so if an admin deletes it later, it is never re-created on server restart
+    let tcpCampaignId: number | null = null;
     let isInitialTcpSeed = false;
+
+    const [seedFlagRows]: any = await connection.query(
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'initial_tcp_seeded'"
+    );
+    const alreadySeededFlag = seedFlagRows && seedFlagRows.length > 0 && seedFlagRows[0].setting_value === 'true';
+
     const [existingTcp]: any = await connection.query('SELECT id FROM campaigns WHERE slug = ?', ['lakshadweep-tcp-2026']);
-    if (!existingTcp || existingTcp.length === 0) {
+    if (existingTcp && existingTcp.length > 0) {
+      tcpCampaignId = existingTcp[0].id;
+      if (!alreadySeededFlag) {
+        await connection.query(
+          "INSERT INTO app_settings (setting_key, setting_value, description) VALUES ('initial_tcp_seeded', 'true', 'Tracks one-time seed of initial campaign')",
+          []
+        ).catch(() => {});
+      }
+    } else if (!alreadySeededFlag) {
       isInitialTcpSeed = true;
       const [regValRows]: any = await connection.query("SELECT setting_value FROM app_settings WHERE setting_key = 'registration_open'");
       const initialStatus = regValRows && regValRows[0]?.setting_value === 'false' ? 'closed' : 'open';
@@ -514,14 +529,16 @@ export async function initializeDatabase() {
         'lakshadweep_resident'
       ]);
       tcpCampaignId = campRes.insertId;
+      await connection.query(
+        "INSERT INTO app_settings (setting_key, setting_value, description) VALUES ('initial_tcp_seeded', 'true', 'Tracks one-time seed of initial campaign')",
+        []
+      ).catch(() => {});
       console.log('[Database] Default Campaign #1 (lakshadweep-tcp-2026) seeded.');
-    } else {
-      tcpCampaignId = existingTcp[0].id;
     }
 
     // Seed default Campaign Letters (1, 2, 3) only on initial Campaign #1 creation
     // so admin-deleted letters are never re-created on server restart
-    if (isInitialTcpSeed) {
+    if (isInitialTcpSeed && tcpCampaignId) {
       const defaultLettersMeta = [
         { def: OBJECTION_1_TEMPLATE, badge: 'Board Rules', sortOrder: 1 },
         { def: OBJECTION_2_TEMPLATE, badge: 'Qualifications Rules', sortOrder: 2 },
@@ -567,15 +584,17 @@ export async function initializeDatabase() {
       }
     }
 
-    // Backfill legacy submissions & objection_letters to Campaign #1
-    await connection.query(
-      'UPDATE submissions SET campaign_id = ? WHERE campaign_id IS NULL',
-      [tcpCampaignId]
-    );
-    await connection.query(
-      'UPDATE objection_letters SET campaign_id = ? WHERE campaign_id IS NULL',
-      [tcpCampaignId]
-    );
+    // Backfill legacy submissions & objection_letters to Campaign #1 if it exists
+    if (tcpCampaignId) {
+      await connection.query(
+        'UPDATE submissions SET campaign_id = ? WHERE campaign_id IS NULL',
+        [tcpCampaignId]
+      );
+      await connection.query(
+        'UPDATE objection_letters SET campaign_id = ? WHERE campaign_id IS NULL',
+        [tcpCampaignId]
+      );
+    }
 
     console.log('[Database] Schema initialization and migration complete.');
   } finally {

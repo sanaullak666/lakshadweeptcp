@@ -17,6 +17,7 @@ import {
   createCampaign,
   updateCampaign,
   updateCampaignStatus,
+  deleteCampaign,
   addCampaignLetter,
   toggleCampaignLetter,
   deleteCampaignLetter,
@@ -77,6 +78,17 @@ export const AdminCampaignsPage: React.FC = () => {
   // Live Preview Modal
   const [previewHtml, setPreviewHtml] = useState<string>('');
   const [showPreviewModal, setShowPreviewModal] = useState<boolean>(false);
+
+  // Full Topic Deletion & Force Letter Deletion Modals
+  const [deletingCampaign, setDeletingCampaign] = useState<CampaignItem | null>(null);
+  const [confirmDeleteCampaignChecked, setConfirmDeleteCampaignChecked] = useState<boolean>(false);
+  const [isDeletingCampaign, setIsDeletingCampaign] = useState<boolean>(false);
+
+  const [forceDeleteLetterPrompt, setForceDeleteLetterPrompt] = useState<{
+    letter: CampaignLetterItem;
+    usedCount: number;
+  } | null>(null);
+  const [isForceDeletingLetter, setIsForceDeletingLetter] = useState<boolean>(false);
 
   const loadCampaigns = async (selectId?: number) => {
     setLoading(true);
@@ -337,10 +349,46 @@ export const AdminCampaignsPage: React.FC = () => {
   const handleDeleteLetter = async (l: CampaignLetterItem) => {
     if (!window.confirm(`Delete Letter ${l.letterNumber} ("${l.title}")?`)) return;
     try {
-      await deleteCampaignLetter(l.id);
+      await deleteCampaignLetter(l.id, false);
       await loadCampaigns();
     } catch (err: any) {
-      alert(err.message || 'Failed to delete letter');
+      if (err?.status === 409 && err?.data?.canForceDelete) {
+        setForceDeleteLetterPrompt({
+          letter: l,
+          usedCount: Number(err.data.usedCount || 0)
+        });
+      } else {
+        alert(err.message || 'Failed to delete letter');
+      }
+    }
+  };
+
+  const handleConfirmForceDeleteLetter = async () => {
+    if (!forceDeleteLetterPrompt) return;
+    setIsForceDeletingLetter(true);
+    try {
+      await deleteCampaignLetter(forceDeleteLetterPrompt.letter.id, true);
+      setForceDeleteLetterPrompt(null);
+      await loadCampaigns();
+    } catch (err: any) {
+      alert(err.message || 'Failed to force-delete letter');
+    } finally {
+      setIsForceDeletingLetter(false);
+    }
+  };
+
+  const handleConfirmDeleteCampaign = async () => {
+    if (!deletingCampaign || !confirmDeleteCampaignChecked) return;
+    setIsDeletingCampaign(true);
+    try {
+      await deleteCampaign(deletingCampaign.id);
+      setDeletingCampaign(null);
+      setConfirmDeleteCampaignChecked(false);
+      await loadCampaigns();
+    } catch (err: any) {
+      alert(err.message || 'Failed to delete objection topic');
+    } finally {
+      setIsDeletingCampaign(false);
     }
   };
 
@@ -459,6 +507,18 @@ export const AdminCampaignsPage: React.FC = () => {
                     >
                       <Edit2 className="w-3.5 h-3.5" />
                       <span>Edit Topic</span>
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        setDeletingCampaign(c);
+                        setConfirmDeleteCampaignChecked(false);
+                      }}
+                      className="px-3 py-1.5 bg-red-50 text-red-700 hover:bg-red-600 hover:text-white border border-red-200 rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors"
+                      title="Permanently delete this topic and all its letters/submissions"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete Topic</span>
                     </button>
 
                     {isOpen && enabledCount > 0 && (
@@ -879,6 +939,105 @@ export const AdminCampaignsPage: React.FC = () => {
               className="p-6 bg-white border border-slate-300 rounded-lg font-serif text-xs leading-relaxed space-y-4"
               dangerouslySetInnerHTML={{ __html: previewHtml }}
             />
+          </div>
+        </div>
+      )}
+
+      {/* Full Objection Topic Deletion Modal */}
+      {deletingCampaign && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-xl shadow-2xl border border-red-200 max-w-md w-full p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2 bg-red-100 text-red-600 rounded-lg shrink-0">
+                <AlertTriangle className="w-6 h-6" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="font-bold text-slate-900 text-base">Delete Objection Topic Permanently?</h3>
+                <p className="text-xs text-slate-600">
+                  This works for any <strong>OPEN</strong>, <strong>CLOSED</strong>, or <strong>DRAFT</strong> topic and removes everything inside it.
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-red-50/60 border border-red-200 rounded-lg p-3 text-xs text-slate-700 space-y-1">
+              <p><strong>Topic:</strong> {deletingCampaign.title}</p>
+              <p><strong>Current Status:</strong> {deletingCampaign.status.toUpperCase()}</p>
+              <p><strong>Letters Included:</strong> {deletingCampaign.letters?.length || 0}</p>
+              <p><strong>Submitted Records:</strong> {deletingCampaign.submissionCount || 0}</p>
+            </div>
+
+            <label className="flex items-start gap-2 text-xs text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={confirmDeleteCampaignChecked}
+                onChange={e => setConfirmDeleteCampaignChecked(e.target.checked)}
+                className="mt-0.5 w-4 h-4 text-red-600 rounded"
+              />
+              <span>
+                I understand this will permanently delete this objection topic, all of its letters, and all{' '}
+                {deletingCampaign.submissionCount || 0} submission(s). This cannot be undone.
+              </span>
+            </label>
+
+            <div className="flex justify-end gap-2 pt-2 border-t">
+              <button
+                type="button"
+                onClick={() => setDeletingCampaign(null)}
+                className="px-4 py-2 text-xs border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!confirmDeleteCampaignChecked || isDeletingCampaign}
+                onClick={handleConfirmDeleteCampaign}
+                className="px-4 py-2 text-xs bg-red-600 hover:bg-red-700 text-white font-bold rounded-lg disabled:opacity-50"
+              >
+                {isDeletingCampaign ? 'Deleting...' : 'Delete Permanently'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Force Delete Letter Modal (When Letter Has Submissions) */}
+      {forceDeleteLetterPrompt && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-xl shadow-2xl border border-red-200 max-w-md w-full p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2 bg-red-100 text-red-600 rounded-lg shrink-0">
+                <AlertTriangle className="w-6 h-6" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="font-bold text-slate-900 text-base">Force Delete Submitted Letter?</h3>
+                <p className="text-xs text-slate-600">
+                  Letter {forceDeleteLetterPrompt.letter.letterNumber} (<strong>{forceDeleteLetterPrompt.letter.title}</strong>) was already generated in{' '}
+                  <strong>{forceDeleteLetterPrompt.usedCount}</strong> submitted record(s).
+                </p>
+              </div>
+            </div>
+
+            <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">
+              Proceeding will permanently remove this letter template and all {forceDeleteLetterPrompt.usedCount} submitted copy/copies of it.
+            </p>
+
+            <div className="flex justify-end gap-2 pt-2 border-t">
+              <button
+                type="button"
+                onClick={() => setForceDeleteLetterPrompt(null)}
+                className="px-4 py-2 text-xs border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isForceDeletingLetter}
+                onClick={handleConfirmForceDeleteLetter}
+                className="px-4 py-2 text-xs bg-red-600 hover:bg-red-700 text-white font-bold rounded-lg disabled:opacity-50"
+              >
+                {isForceDeletingLetter ? 'Deleting...' : 'Force Delete Permanently'}
+              </button>
+            </div>
           </div>
         </div>
       )}

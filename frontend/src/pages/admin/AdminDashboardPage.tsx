@@ -10,13 +10,15 @@ import {
   Power,
   Plus,
   Layers,
-  AlertTriangle
+  AlertTriangle,
+  Trash2
 } from 'lucide-react';
 import {
   getDashboardStats,
   getAdminCampaigns,
   updateCampaignStatus,
-  toggleCampaignLetter
+  toggleCampaignLetter,
+  deleteCampaign
 } from '../../services/api';
 import { CampaignItem, DashboardStats } from '../../types';
 
@@ -27,6 +29,9 @@ export const AdminDashboardPage: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string>('');
   const [actionMsg, setActionMsg] = useState<string>('');
+  const [deletingCampaign, setDeletingCampaign] = useState<CampaignItem | null>(null);
+  const [confirmDeleteChecked, setConfirmDeleteChecked] = useState<boolean>(false);
+  const [isDeleting, setIsDeleting] = useState<boolean>(false);
 
   const loadData = async (campFilter: string = selectedCampaignId) => {
     setLoading(true);
@@ -76,6 +81,26 @@ export const AdminDashboardPage: React.FC = () => {
       await loadData(selectedCampaignId);
     } catch (err: any) {
       alert(err.message || 'Failed to toggle letter');
+    }
+  };
+
+  const handleConfirmDeleteCampaign = async () => {
+    if (!deletingCampaign || !confirmDeleteChecked) return;
+    setIsDeleting(true);
+    try {
+      await deleteCampaign(deletingCampaign.id);
+      setActionMsg(`Deleted topic "${deletingCampaign.title}" permanently`);
+      setTimeout(() => setActionMsg(''), 4000);
+      if (selectedCampaignId === String(deletingCampaign.id)) {
+        setSelectedCampaignId('All');
+      }
+      setDeletingCampaign(null);
+      setConfirmDeleteChecked(false);
+      await loadData('All');
+    } catch (err: any) {
+      alert(err.message || 'Failed to delete topic');
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -209,18 +234,33 @@ export const AdminDashboardPage: React.FC = () => {
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => handleToggleTopic(c)}
-                    className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0 ${
-                      isOpen
-                        ? 'bg-red-600 hover:bg-red-700 text-white'
-                        : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                    }`}
-                  >
-                    <Power className="w-3.5 h-3.5" />
-                    <span>{isOpen ? 'Close Topic' : 'Open Topic'}</span>
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleTopic(c)}
+                      className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 ${
+                        isOpen
+                          ? 'bg-red-600 hover:bg-red-700 text-white'
+                          : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                      }`}
+                    >
+                      <Power className="w-3.5 h-3.5" />
+                      <span>{isOpen ? 'Close Topic' : 'Open Topic'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeletingCampaign(c);
+                        setConfirmDeleteChecked(false);
+                      }}
+                      className="px-3 py-1.5 bg-red-50 text-red-700 hover:bg-red-600 hover:text-white border border-red-200 rounded-lg text-xs font-bold flex items-center gap-1 transition-colors"
+                      title="Delete entire topic and all its letters/submissions"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Per-Letter Independent ON/OFF Switches */}
@@ -360,6 +400,54 @@ export const AdminDashboardPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Delete Topic Modal */}
+      {deletingCampaign && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-xl shadow-2xl border border-red-200 max-w-md w-full p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2 bg-red-100 text-red-600 rounded-lg shrink-0">
+                <AlertTriangle className="w-6 h-6" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="font-bold text-slate-900 text-base">Delete Objection Topic Permanently?</h3>
+                <p className="text-xs text-slate-600">
+                  Deletes <strong>{deletingCampaign.title}</strong> ({deletingCampaign.status.toUpperCase()}) along with all{' '}
+                  {deletingCampaign.letters?.length || 0} letter(s) and {deletingCampaign.submissionCount || 0} submission(s).
+                </p>
+              </div>
+            </div>
+
+            <label className="flex items-start gap-2 text-xs text-slate-800 cursor-pointer bg-red-50/70 border border-red-200 rounded-lg p-3">
+              <input
+                type="checkbox"
+                checked={confirmDeleteChecked}
+                onChange={e => setConfirmDeleteChecked(e.target.checked)}
+                className="mt-0.5 w-4 h-4 text-red-600 rounded"
+              />
+              <span>I understand this permanent deletion cannot be undone.</span>
+            </label>
+
+            <div className="flex justify-end gap-2 pt-2 border-t">
+              <button
+                type="button"
+                onClick={() => setDeletingCampaign(null)}
+                className="px-4 py-2 text-xs border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!confirmDeleteChecked || isDeleting}
+                onClick={handleConfirmDeleteCampaign}
+                className="px-4 py-2 text-xs bg-red-600 hover:bg-red-700 text-white font-bold rounded-lg disabled:opacity-50"
+              >
+                {isDeleting ? 'Deleting...' : 'Delete Permanently'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

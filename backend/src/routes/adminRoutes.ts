@@ -18,6 +18,7 @@ import {
   createCampaign,
   updateCampaign,
   updateCampaignStatus,
+  deleteCampaign,
   addCampaignLetter,
   toggleCampaignLetter,
   updateCampaignLetterMeta,
@@ -41,6 +42,7 @@ router.get('/campaigns', authenticateAdmin, getAdminCampaigns);
 router.post('/campaigns', authenticateAdmin, createCampaign);
 router.put('/campaigns/:id', authenticateAdmin, updateCampaign);
 router.patch('/campaigns/:id/status', authenticateAdmin, updateCampaignStatus);
+router.delete('/campaigns/:id', authenticateAdmin, deleteCampaign);
 router.post('/campaigns/:id/letters', authenticateAdmin, addCampaignLetter);
 router.patch('/letters/:letterId/toggle', authenticateAdmin, toggleCampaignLetter);
 router.put('/letters/:letterId', authenticateAdmin, updateCampaignLetterMeta);
